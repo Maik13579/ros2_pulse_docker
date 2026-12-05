@@ -1,0 +1,17 @@
+[Unit]
+Description=Pulse Docker monitoring agent
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ros2_pulse_docker
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/default/pulse-docker
+ExecStart=/usr/bin/python3 -m pulse_docker agent
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

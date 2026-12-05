@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ros2-pulse-docker"
+version = "0.1.0"
+description = "Standalone Docker collection of ros2_pulse endpoint rates"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+dependencies = []
+
+[project.scripts]
+pulse-docker = "pulse_docker.cli:main"
+pulse_docker = "pulse_docker.cli:main"
+pulse-web = "pulse_web.server:main"
+
+[tool.setuptools.packages.find]
+include = ["pulse_docker*", "pulse_web*"]
+
+[tool.setuptools.package-data]
+pulse_web = ["static/*"]

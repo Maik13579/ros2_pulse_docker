@@ -1,0 +1,13 @@
+@viz-js/viz 3.31.0 (MIT)
+Source: https://github.com/mdaines/viz-js
+Artifact: https://registry.npmjs.org/@viz-js/viz/-/viz-3.31.0.tgz
+Bundled file: dist/viz-global.js (unmodified)
+SHA256: c9e0b310f9883910e01c66054b48b7ff4be3d8695141116635e72b0af152692e
+License: viz-LICENSE.txt
+Build provenance: viz-provenance.json
+
+Graphviz 16.1.0 (compiled within Viz.js)
+Source: https://gitlab.com/graphviz/graphviz/-/tree/16.1.0
+License: Graphviz-LICENSE.txt (EPL-2.0)
+
+Graph layout runs in a browser Web Worker. No external CDN is used at runtime.

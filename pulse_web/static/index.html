@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101513">
+  <title>Pulse Docker — Topic monitor</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/graphs.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Pulse Docker home"><span class="mark">⌁</span> PULSE <span class="brand-detail">DOCKER</span></a>
+    <span class="top-divider"></span><span class="top-caption">ROS 2 · TOPIC MONITOR</span>
+    <div id="connection" class="connection"><span class="dot"></span><span>Connecting</span></div>
+    <label class="sr-only" for="domain">ROS domain</label><select id="domain" class="domain-select"><option value="">All domains</option></select>
+    <label class="threshold-setting warning-text" title="Receive-rate deficit for a warning">Warn <input id="warning-threshold" type="number" min="0" max="99" value="10" step="1" aria-label="Warning deficit percent">%</label>
+    <label class="threshold-setting error-text" title="Receive-rate deficit for an error">Error <input id="error-threshold" type="number" min="1" max="100" value="30" step="1" aria-label="Error deficit percent">%</label>
+    <label class="issues-toggle"><input id="issues-only" type="checkbox">Issues only</label>
+    <label class="issues-toggle" title="Ignore stale and exited process-data warnings"><input id="ignore-stale" type="checkbox" checked>Ignore stale</label>
+    <button id="reset" class="subtle">Reset data</button>
+    <button id="export" class="subtle">Export JSON</button>
+  </header>
+  <div class="layout">
+    <aside>
+      <div class="aside-heading"><span>YOUR NETWORK</span><span id="host-count">0</span></div>
+      <button id="all-hosts" class="host-filter selected">All hosts <span>↗</span></button>
+      <button id="open-topology" class="host-filter">Topology <span>↗</span></button>
+      <div id="tree"></div>
+    </aside>
+    <main>
+      <div class="page-heading"><h1 id="scope">All hosts</h1><span id="scope-filters"></span><span id="map-domain" class="pill map-domain" style="display:none"></span><button id="close-map" class="close-map" aria-label="Close map" title="Close map">×</button></div>
+      <section id="metrics" class="metrics" aria-label="Network summary"></section>
+      <section class="workspace">
+        <div class="toolbar"><div class="filters"><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Filter…" aria-label="Filter information"></label></div></div>
+        <div id="notice" role="status"></div>
+        <div id="content"></div>
+        <div class="workspace-footer"><span id="row-count">Waiting for data</span></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
