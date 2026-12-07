@@ -49,9 +49,10 @@ class Handler(BaseHTTPRequestHandler):
                     query.get("warning_percent", [10])[0], query.get("error_percent", [30])[0]))
             except ValueError as exc:
                 self.reply(400, {"error": str(exc)})
-        elif path in ("/", "/app.js", "/style.css", "/graphs.js", "/layout-worker.js", "/viz-global.js"):
+        elif path in ("/", "/app.js", "/style.css", "/graphs.js", "/layout-worker.js", "/viz-global.js", "/favicon.svg"):
             filename = "index.html" if path == "/" else path[1:]
             content_type = ("text/html; charset=utf-8" if path == "/" else
+                            "image/svg+xml" if path.endswith(".svg") else
                             "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8")
             self.reply(200, Path(__file__).with_name("static").joinpath(filename).read_bytes(), content_type)
         else:
