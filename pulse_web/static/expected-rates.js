@@ -48,11 +48,11 @@ const ExpectedRates=(()=>{
   }
   function rows(topic,node,side){
     const domain=$('#domain').value;
-    return state.endpoints.filter(row=>row.topic===topic&&(!node||row.node===node)&&row.side===side&&(!domain||domainLabel(row.domain_id)===domain));
+    return shownEndpoints().filter(row=>row.topic===topic&&(!node||row.node===node)&&row.side===side&&(!domain||domainLabel(row.domain_id)===domain));
   }
   function issues(topic,node,side){
     const domain=$('#domain').value;
-    return (state.warnings||[]).filter(issue=>!issue.ignored&&issue.topic===topic&&(!domain||domainLabel(issue.domain_id)===domain)&&
+    return (state.warnings||[]).filter(issue=>!issue.ignored&&topicVisible(issue)&&issue.topic===topic&&(!domain||domainLabel(issue.domain_id)===domain)&&
       (!node||(issue.node===node&&issue.side===side))&&(!ignoreStale()||issue.kind!=='source_stale'));
   }
   function issueLines(topic){
@@ -124,8 +124,9 @@ const ExpectedRates=(()=>{
     return panel;
   }
   function renderPage(){
-    sync();const query=$('#search').value.toLowerCase(),filter=$('#issues-only').checked;
-    const topics=Object.keys(draft.topics).filter(topic=>(!query||[topic,...Object.keys(draft.topics[topic].pub),...Object.keys(draft.topics[topic].sub)].some(value=>value.toLowerCase().includes(query)))&&(!filter||issues(topic).length));
+    sync();const query=$('#search').value.toLowerCase(),filter=$('#issues-only').checked,domain=$('#domain').value;
+    const active=hideZeroHz()?new Set(shownEndpoints().filter(row=>!domain||domainLabel(row.domain_id)===domain).map(row=>row.topic)):null;
+    const topics=Object.keys(draft.topics).filter(topic=>(!active||active.has(topic))&&(!query||[topic,...Object.keys(draft.topics[topic].pub),...Object.keys(draft.topics[topic].sub)].some(value=>value.toLowerCase().includes(query)))&&(!filter||issues(topic).length));
     const next=JSON.stringify([draft.revision,topics,topics.map(topic=>[Object.keys(draft.topics[topic].pub),Object.keys(draft.topics[topic].sub)])]);
     if(!cached||signature!==next){
       signature=next;updates=[];cached=element('div',undefined,'expected-rates');

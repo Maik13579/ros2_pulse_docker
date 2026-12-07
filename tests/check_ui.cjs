@@ -18,7 +18,7 @@ class Element {
   closest(tag){return this.tagName===tag?this:this.parentNode?.closest(tag)||null;}
   get classList(){return {contains:name=>this.className.split(' ').includes(name),toggle:(name,on)=>{const s=new Set(this.className.split(' ').filter(Boolean));if(on)s.add(name);else s.delete(name);this.className=[...s].join(' ');},add:name=>{this.className+=' '+name;}};}
 }
-const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','open-expected-rates','expected-actions','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale'])ids['#'+id]=new Element('div');
+const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','open-expected-rates','expected-actions','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale','hide-zero-hz'])ids['#'+id]=new Element('div');
 ids['#ignore-stale'].checked=true;
 ids['#connection span:last-child']=new Element('span');
 const views=['processmap','containermap','hosts','pubs','subs','containers','processes','nodes','topics','endpoints','warnings','topology','graph','nodegraph'];
@@ -246,6 +246,56 @@ context.PulseGraphs.node=nodeRenderer;context.PulseGraphs.topic=topicRenderer;
 context.beforeFilterRegression=beforeFilterRegression;
 vm.runInContext('state=beforeFilterRegression;hostFilter="";containerFilter="";processFilter="";currentView="topics";render()',context);
 console.log('Filter regression: removable host chips, local list filters and complete node/topic maps across hosts passed');
+
+
+// Zero-rate hiding is topic-wide and domain-aware, including the otherwise unfiltered maps.
+const beforeZeroRateRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context)));
+const zeroRows=mapRows.map(row=>({...row}));
+const zero=(host,container,source,node,topic,side,id,domain=42)=>({...endpoint(host,container,source,node,topic,side,id,domain),inter_hz:0,intra_hz:0});
+zeroRows.push(zero('host-a','local','local/1','/local_node','/idle','pub',100),zero('host-a','local','local/1','/local_node','/idle','recv',101),zero('host-a','local','local/1','/local_node','/mixed','recv',102),endpoint('host-b','remote','remote/1','/remote_pub','/mixed','pub',103),{...zero('host-a','local','local/1','/local_node','/intra_only','pub',104),intra_hz:10},{...zero('host-a','local','local/1','/local_node','/receive_only','recv',105),intra_hz:12},zero('host-a','local','local/1','/local_node','/zero_domain','pub',106),endpoint('host-b','isolated','isolated/1','/other_domain_pub','/zero_domain','pub',107,43),{...endpoint('host-a','stale','stale/1','/stale_node','/stale_topic','pub',108),status:'stale'});
+context.zeroRateState={hosts:['host-a','host-b'].map(host=>({host_id:host,online:true,last_seen_s:0,snapshot:{containers:[...new Set(zeroRows.filter(row=>row.host===host).map(row=>row.container_id))].map(id=>{
+  const rows=zeroRows.filter(row=>row.host===host&&row.container_id===id),first=rows[0];
+  return {id,name:id,errors:[],processes:[{source_id:first.source_id,pid:first.pid,status:first.status,window:{domain_id:first.domain_id,nodes:[...new Set(rows.map(row=>row.node))],endpoints:rows}}]};
+})}})),endpoints:zeroRows,topics:[],warnings:[100,102].map(id=>({...zeroRows.find(row=>row.id===id),key:'zero-issue-'+id,kind:'expected_endpoint_rate',severity:'error',expected_rate:'20',expected_hz:20,received_hz:0,deviation_percent:100,message:'Receive rate low'})),expected_rates:{version:1,revision:'zero-rate-config',topics:{'/idle':{expected_rate:'20',pub:{},sub:{}},'/mixed':{expected_rate:'20',pub:{},sub:{}},'/never_seen':{expected_rate:'20',pub:{},sub:{}}}}};
+vm.runInContext('state=zeroRateState;document.querySelector("#hide-zero-hz").checked=false;document.querySelector("#domain").value="";document.querySelector("#search").value="";document.querySelector("#issues-only").checked=false;navigate({view:"topics"})',context);
+assert(ids['#content'].textContent.includes('/idle'),'zero-rate topics are shown by default');
+ids['#hide-zero-hz'].checked=true;ids['#hide-zero-hz'].listeners.change[0]();
+assert(!ids['#content'].textContent.includes('/idle'),'fully idle topics are hidden from the topic list');
+assert(!vm.runInContext('visibleRows().some(row=>row.topic==="/stale_topic")',context),'stale samples do not keep an otherwise idle topic active');
+assert(vm.runInContext('visibleRows().some(row=>row.topic==="/intra_only")',context),'intra-only publishing keeps a topic visible');
+assert(vm.runInContext('visibleRows().some(row=>row.topic==="/receive_only")',context),'a topic with only observed subscriptions remains visible while receiving');
+assert(!vm.runInContext('visibleRows().some(row=>row.topic==="/zero_domain"&&row.domain_id===42)',context));
+assert(vm.runInContext('visibleRows().some(row=>row.topic==="/zero_domain"&&row.domain_id===43)',context),'activity in a different ROS domain does not activate a zero-rate topic');
+vm.runInContext('navigate({view:"subs",filters:{host:"host-a"}})',context);
+assert(vm.runInContext('visibleRows().some(row=>row.topic==="/mixed"&&row.inter_hz===0)',context),'an active remote publisher keeps a local zero-rate subscription visible');
+vm.runInContext('navigate({view:"warnings"})',context);
+assert.equal(vm.runInContext('issueRows().length',context),1);assert.equal(vm.runInContext('issueRows()[0].topic',context),'/mixed','delivery failures on active topics remain visible');
+vm.runInContext('navigate({view:"processes"})',context);
+assert(!ids['#content'].textContent.includes('/idle'),'process endpoint summaries also omit hidden topics');
+vm.runInContext('navigate({view:"nodegraph",source_id:"local/1",node:"/local_node"})',context);
+let zeroNodeDot=vm.runInContext('vizCache.get("node").packet.dot',context);
+assert(!zeroNodeDot.includes('/idle')&&!zeroNodeDot.includes('/zero_domain'));
+assert(zeroNodeDot.includes('/mixed')&&zeroNodeDot.includes('/intra_only')&&zeroNodeDot.includes('/receive_only'),'node maps retain active topics and their zero-rate endpoints');
+vm.runInContext('navigate({view:"graph",topic:"/mixed",domain_id:42,scope:null})',context);
+const mixedDot=vm.runInContext('vizCache.get("topic").packet.dot',context);
+assert(mixedDot.includes('/remote_pub')&&mixedDot.includes('/local_node')&&mixedDot.includes('0.00 Hz'),'active topic maps retain a failed zero-rate subscriber');
+assert(ids['#hide-zero-hz'].checked,'the toggle survives navigation');history.back();assert(ids['#hide-zero-hz'].checked,'browser Back preserves the toggle');
+vm.runInContext('navigate({view:"graph",topic:"/idle",domain_id:42,scope:null})',context);
+assert.equal(ids['#content'].firstChild.className,'empty','a fully idle topic cannot remain drawn in its topic map');
+ids['#hide-zero-hz'].checked=false;ids['#hide-zero-hz'].listeners.change[0]();
+assert.equal(ids['#content'].firstChild.className,'map-panel','turning the toggle off restores an open idle topic map');
+vm.runInContext('navigate({view:"expected-rates"})',context);
+assert(find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/idle'));
+ids['#hide-zero-hz'].checked=true;ids['#hide-zero-hz'].listeners.change[0]();
+assert(!find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/idle'));
+assert(find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/mixed'));
+ids['#hide-zero-hz'].checked=false;ids['#hide-zero-hz'].listeners.change[0]();
+assert(find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/idle'),'hiding topics never removes their configured expectations');
+vm.runInContext('navigate({view:"topics"})',context);
+assert(ids['#content'].textContent.includes('/idle'),'turning the toggle off restores hidden list rows');
+context.beforeZeroRateRegression=beforeZeroRateRegression;
+vm.runInContext('state=beforeZeroRateRegression;currentView="topics";render()',context);
+console.log('Zero-rate regression: lists/maps, domain isolation, cross-host activity and zero-rate failure visibility passed');
 
 (async()=>{
   context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};

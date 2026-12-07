@@ -16,6 +16,11 @@ const nodeKey=(source,node)=>JSON.stringify([source,node]);
 const endpointKey=row=>JSON.stringify([row.source_id,row.side,row.id]);
 const issuesOnly=()=>$("#issues-only").checked;
 const ignoreStale=()=>$("#ignore-stale").checked;
+const hideZeroHz=()=>$("#hide-zero-hz").checked;
+let activeTopicKeys=new Set();
+const endpointTopicKey=row=>topicKey({...row,scope:row.domain_id===null?row.source_id:null});
+const topicVisible=row=>!hideZeroHz()||activeTopicKeys.has(endpointTopicKey(row));
+const shownEndpoints=()=>hideZeroHz()?state.endpoints.filter(topicVisible):state.endpoints;
 const worst=(...levels)=>levels.filter(Boolean).sort((a,b)=>severityRank[b]-severityRank[a])[0];
 function matchesIssueScope(issue,scope){
   if(scope.topic&&issue.topic!==scope.topic)return false;
@@ -31,7 +36,7 @@ function updateIssueIndex(){
   const mark=(map,key,level)=>{if(level)map.set(key,worst(map.get(key),level));};
   const domain=$("#domain").value;
   for(const issue of (state.warnings||[]).flatMap(issue=>issue.affected?.length?issue.affected.map(member=>({...issue,...member,affected:undefined})):issue)){
-    if(issue.ignored||(ignoreStale()&&issue.kind==='source_stale'))continue;
+    if(issue.ignored||(ignoreStale()&&issue.kind==='source_stale')||(issue.topic&&!topicVisible(issue)))continue;
     if(!matchesIssueScope(issue,listScope()))continue;
     if(domain&&Object.hasOwn(issue,'domain_id')&&domainLabel(issue.domain_id)!==domain)continue;
     const level=issue.severity;
@@ -58,7 +63,7 @@ function updateIssueIndex(){
     mark(issueIndex.topics,topicKey({...row,scope:row.domain_id===null?row.source_id:null}),level);
   }
 }
-function issueRows(includeIgnored=false){const domain=$("#domain").value,query=$("#search").value.toLowerCase();return (state.warnings||[]).filter(issue=>(includeIgnored||!issue.ignored)&&(!ignoreStale()||issue.kind!=='source_stale')&&matchesIssueScope(issue,listScope())&&matchesIssueScope(issue,warningScope)&&(!domain||!Object.hasOwn(issue,'domain_id')||domainLabel(issue.domain_id)===domain)&&(!query||[issue.host,issue.container,issue.node,issue.nodes?.join(' '),issue.topic,issue.message].some(value=>(value||'').toLowerCase().includes(query)))).sort((a,b)=>severityRank[b.severity]-severityRank[a.severity]);}
+function issueRows(includeIgnored=false){const domain=$("#domain").value,query=$("#search").value.toLowerCase();return (state.warnings||[]).filter(issue=>(includeIgnored||!issue.ignored)&&(!ignoreStale()||issue.kind!=='source_stale')&&(!issue.topic||topicVisible(issue))&&matchesIssueScope(issue,listScope())&&matchesIssueScope(issue,warningScope)&&(!domain||!Object.hasOwn(issue,'domain_id')||domainLabel(issue.domain_id)===domain)&&(!query||[issue.host,issue.container,issue.node,issue.nodes?.join(' '),issue.topic,issue.message].some(value=>(value||'').toLowerCase().includes(query)))).sort((a,b)=>severityRank[b.severity]-severityRank[a.severity]);}
 function issuePill(level){return pill(level==='error'?'ERROR':'WARNING',level);}
 const element = (tag, text, cls) => {const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e;};
 const hz = value => value === null || value === undefined ? "—" : Number(value).toFixed(2);
@@ -67,9 +72,10 @@ const domainLabel = value => value === null || value === undefined ? "?" : Strin
 const topicKey = t => JSON.stringify([t.domain_id, t.topic, t.scope]);
 
 function visibleRows() {
-  if(currentView==='graph'||currentView==='nodegraph')return state.endpoints;
+  const rows=shownEndpoints();
+  if(currentView==='graph'||currentView==='nodegraph')return rows;
   const query = $("#search").value.toLowerCase(), domain = $("#domain").value;
-  return state.endpoints.filter(r => (!hostFilter || r.host === hostFilter) &&
+  return rows.filter(r => (!hostFilter || r.host === hostFilter) &&
     (!containerFilter||r.container_id===containerFilter)&&(!processFilter||r.source_id===processFilter)&&
     (!domain || domainLabel(r.domain_id) === domain) &&
     (!query || [r.topic, r.node, r.container, r.host].some(s => (s || "").toLowerCase().includes(query))));
@@ -85,7 +91,12 @@ function summarize(rows) {
   }
   return [...groups.values()].sort((a,b) => domainLabel(a.domain_id).localeCompare(domainLabel(b.domain_id)) || a.topic.localeCompare(b.topic));
 }
-function domainHosts(){const domain=$("#domain").value;if(!domain)return state.hosts;return state.hosts.map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.map(c=>({...c,processes:c.processes.filter(p=>domainLabel(p.window.domain_id)===domain)})).filter(c=>c.processes.length)}})).filter(h=>h.snapshot.containers.length);}
+function domainHosts(){
+  const domain=$("#domain").value;
+  const hosts=hideZeroHz()?state.hosts.map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.map(c=>({...c,processes:c.processes.map(p=>({...p,window:{...p.window,endpoints:p.window.endpoints.filter(row=>topicVisible({...row,domain_id:p.window.domain_id??null,source_id:p.source_id}))}}))}))}})):state.hosts;
+  if(!domain)return hosts;
+  return hosts.map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.map(c=>({...c,processes:c.processes.filter(p=>domainLabel(p.window.domain_id)===domain)})).filter(c=>c.processes.length)}})).filter(h=>h.snapshot.containers.length);
+}
 function scopedHosts(){return domainHosts().filter(host=>!hostFilter||host.host_id===hostFilter).map(host=>({...host,snapshot:{...host.snapshot,containers:host.snapshot.containers.filter(container=>!containerFilter||container.id===containerFilter).map(container=>({...container,processes:container.processes.filter(process=>!processFilter||process.source_id===processFilter)})).filter(container=>!processFilter||container.processes.length)}})).filter(host=>(!containerFilter&&!processFilter)||host.snapshot.containers.length);}
 function renderScopeFilters(){
   const chips=[];
@@ -293,8 +304,8 @@ function renderWarnings(){
 }
 async function setIgnored(key,ignored){try{const response=await fetch(ignored?"/api/v1/warnings/ignore":`/api/v1/warnings/ignored/${key}`,ignored?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})}:{method:"DELETE"});if(!response.ok)throw Error((await response.json()).error);await loadState();}catch(error){$("#notice").textContent=error.message;}}
 let nodeChoice="";
-function routeState(){return {view:currentView,node:nodeChoice,topic:topicChoice,host:hostFilter,container:containerFilter,process:processFilter,warningScope,domain:$("#domain").value,search:$("#search").value,entity:entityChoice,issuesOnly:issuesOnly(),ignoreStale:ignoreStale()};}
-function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";const filters=mapViews.includes(currentView)||currentView==='expected-rates'?{}:selected;hostFilter=filters.host||"";containerFilter=filters.container||"";processFilter=filters.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;render();}
+function routeState(){return {view:currentView,node:nodeChoice,topic:topicChoice,host:hostFilter,container:containerFilter,process:processFilter,warningScope,domain:$("#domain").value,search:$("#search").value,entity:entityChoice,issuesOnly:issuesOnly(),ignoreStale:ignoreStale(),hideZeroHz:hideZeroHz()};}
+function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";const filters=mapViews.includes(currentView)||currentView==='expected-rates'?{}:selected;hostFilter=filters.host||"";containerFilter=filters.container||"";processFilter=filters.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;$("#hide-zero-hz").checked=Boolean(selected.hideZeroHz);render();}
 function navigate(action){
   if(action.expand){mapExpansion.set(action.expand,action.open);viewBoxes.delete("topology");render();return;}
   const previous=routeState();history.replaceState({...history.state,...previous},"","#"+currentView);
@@ -310,14 +321,14 @@ function navigate(action){
 }
 function graphControls(view){const bar=element("div",undefined,"graph-top"),back=element("button","← "+view[0].toUpperCase()+view.slice(1),"subtle");back.addEventListener("click",()=>navigate({view}));bar.append(back);const legend=element("div",undefined,"transport-legend");legend.append(element("span","● Inter","transport-inter"),element("span","● Intra","transport-intra"));bar.append(legend);return bar;}
 function renderGraph(rows) {
-  rows=state.endpoints;
+  rows=shownEndpoints();
   const chosen=summarize(rows).find(g=>topicKey(g)===topicChoice);if(!chosen)return empty("Topic unavailable","");
   $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value===domainLabel(chosen.domain_id)?"none":"inline-flex";
   const selected=rows.filter(r=>r.topic===chosen.topic&&r.domain_id===chosen.domain_id&&(!chosen.scope||r.source_id===chosen.scope));
   return renderViz(PulseGraphs.topic(selected,chosen.topic,chosen.domain_id,mapGrouping),`topic/${topicChoice}`,graphControls("topics"));
 }
 function renderNodeGraph(rows){
-  rows=state.endpoints;
+  rows=shownEndpoints();
   const choices=new Map();
   for(const host of state.hosts)for(const container of host.snapshot.containers)for(const p of container.processes){
     const names=new Set([...(p.window.nodes||[]),...p.window.endpoints.map(row=>row.node).filter(Boolean)]);
@@ -409,6 +420,7 @@ function renderTopology(rows){
   return renderViz(model,"topology",controls);
 }
 function render() {
+  activeTopicKeys=hideZeroHz()?new Set(state.endpoints.filter(row=>row.status==='live'&&endpointHz(row)>0).map(endpointTopicKey)):new Set();
   $("#map-domain").style.display="none";
   document.body.classList.toggle("map-view",mapViews.includes(currentView));
   document.body.classList.toggle("expected-view",currentView==='expected-rates');
@@ -447,6 +459,7 @@ document.querySelectorAll("[data-view]").forEach(e=>e.addEventListener("click",(
 $("#search").addEventListener("input",render);$("#domain").addEventListener("change",render);
 $("#issues-only").addEventListener("change",()=>{viewBoxes.clear();render();});
 $("#ignore-stale").addEventListener("change",()=>{viewBoxes.clear();render();});
+$("#hide-zero-hz").addEventListener("change",()=>{viewBoxes.clear();render();});
 function changeThresholds(){warningPercent=Math.max(0,Math.min(99,Number($("#warning-threshold").value)||0));errorPercent=Math.max(warningPercent+1,Math.min(100,Number($("#error-threshold").value)||30));$("#warning-threshold").value=String(warningPercent);$("#error-threshold").value=String(errorPercent);loadState();}
 $("#warning-threshold").addEventListener("change",changeThresholds);$("#error-threshold").addEventListener("change",changeThresholds);
 $("#all-hosts").addEventListener("click",()=>navigate({view:"hosts",host:""}));

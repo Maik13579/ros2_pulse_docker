@@ -21,6 +21,7 @@
     <label class="threshold-setting error-text" title="Rate deviation for an error">Error <input id="error-threshold" type="number" min="1" max="100" value="30" step="1" aria-label="Error deviation percent">%</label>
     <label class="issues-toggle"><input id="issues-only" type="checkbox">Issues only</label>
     <label class="issues-toggle" title="Ignore stale and exited process-data warnings"><input id="ignore-stale" type="checkbox" checked>Ignore stale</label>
+    <label class="issues-toggle" title="Hide topics with no fresh publisher or subscriber rate above 0 Hz"><input id="hide-zero-hz" type="checkbox">Hide 0 Hz</label>
     <button id="reset" class="subtle">Reset data</button>
     <button id="export" class="subtle">Export JSON</button>
   </header>
