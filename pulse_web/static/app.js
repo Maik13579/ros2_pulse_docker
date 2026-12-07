@@ -18,6 +18,8 @@ const issuesOnly=()=>$("#issues-only").checked;
 const ignoreStale=()=>$("#ignore-stale").checked;
 const worst=(...levels)=>levels.filter(Boolean).sort((a,b)=>severityRank[b]-severityRank[a])[0];
 function matchesIssueScope(issue,scope){
+  if(scope.topic&&issue.topic!==scope.topic)return false;
+  if(scope.key&&issue.key!==scope.key)return false;
   if(issue.affected?.length)return issue.affected.some(member=>matchesIssueScope({...issue,...member,affected:undefined},scope));
   for(const key of ['host','container_id','source_id','node'])if(scope[key]&&issue[key]&&issue[key]!==scope[key])return false;
   if(scope.node&&issue.nodes?.length&&!issue.nodes.includes(scope.node))return false;

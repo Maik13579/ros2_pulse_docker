@@ -55,6 +55,25 @@ const ExpectedRates=(()=>{
     return (state.warnings||[]).filter(issue=>!issue.ignored&&issue.topic===topic&&(!domain||domainLabel(issue.domain_id)===domain)&&
       (!node||(issue.node===node&&issue.side===side))&&(!ignoreStale()||issue.kind!=='source_stale'));
   }
+  function issueLines(topic){
+    const panel=element('div',undefined,'rate-issues');
+    panel.setAttribute('aria-label','Warnings for '+topic);
+    updates.push(()=>{
+      const active=issues(topic);panel.hidden=!active.length;
+      panel.replaceChildren(...active.map(issue=>{
+        const line=element('button',undefined,'rate-issue rate-'+issue.severity);line.type='button';line.dataset.rateIssue=issue.key;
+        const endpoint=issue.node?`${issue.side==='recv'?'Sub':'Pub'} ${issue.node} #${issue.id}`:'Topic';
+        const location=[issue.host,issue.container,issue.pid===undefined?'':`PID ${issue.pid}`].filter(Boolean).join(' / ');
+        const domain=$('#domain').value?'':` · D${domainLabel(issue.domain_id)}`;
+        line.append(issuePill(issue.severity),element('span',endpoint+domain,'rate-issue-name'),
+          element('span',`${hz(issue.received_hz)} / ${issue.expected_rate||hz(issue.expected_hz)} Hz`,'rate-issue-value'),element('span',issue.message));
+        line.title=[location,'View this warning'].filter(Boolean).join(' · ');
+        line.addEventListener('click',()=>navigate({view:'warnings',warningScope:{topic,key:issue.key,label:issue.node||topic}}));
+        return line;
+      }));
+    });
+    return panel;
+  }
   function liveRate(target,topic,node,side){
     const all=rows(topic,node,side),live=all.filter(row=>row.status==='live'&&!row.partial),groups=new Map();
     for(const row of live){const key=row.domain_id===null?'? / '+row.source_id:domainLabel(row.domain_id);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
@@ -118,7 +137,7 @@ const ExpectedRates=(()=>{
         const remove=button('×','Remove topic '+topic,()=>{delete draft.topics[topic];changed(true);render();});
         summary.append(element('span',topic,'topic-name rate-name'),current,field,remove);
         summary.addEventListener('click',event=>{if(event.target.closest('input')||event.target.closest('button'))return;event.preventDefault();details.open=!details.open;expanded.set(topic,details.open);});
-        const columns=element('div',undefined,'rate-columns');columns.append(sidePanel(topic,settings,'pub'),sidePanel(topic,settings,'sub'));details.append(summary,columns);cached.append(details);
+        const alerts=issueLines(topic),columns=element('div',undefined,'rate-columns');columns.append(sidePanel(topic,settings,'pub'),sidePanel(topic,settings,'sub'));details.append(summary,alerts,columns);cached.append(details);
         updates.push(()=>{const severity=liveRate(current,topic,null,'pub');details.className='rate-topic'+(severity?' rate-'+severity:'');});
       }
       addForm(cached,'Topic name',[...new Set(state.endpoints.map(row=>row.topic))].sort(),(topic,rate)=>{if(Object.hasOwn(draft.topics,topic)){message='Topic already exists';actions();return;}draft.topics[topic]={expected_rate:rate||null,pub:{},sub:{}};expanded.set(topic,true);changed(true);render();});
