@@ -1,0 +1,23 @@
+services:
+  pulse_docker:
+    container_name: pulse_docker
+    build: .
+    # The host Docker socket is normally owned by root.
+    user: "0:0"
+    # Use the host's hostname as the default stable host ID.
+    uts: host
+    command: ["python3", "-m", "pulse_docker", "agent", "--resources"]
+    environment:
+      # Set in .env or the shell, for example http://192.168.1.10:8080.
+      PULSE_DOCKER_SERVER: "${PULSE_DOCKER_SERVER:?Set PULSE_DOCKER_SERVER to the dashboard URL}"
+      # Optional override; otherwise use the host name.
+      PULSE_DOCKER_HOST_ID:
+    volumes:
+      - type: bind
+        source: "${PULSE_DOCKER_SOCKET:-/var/run/docker.sock}"
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    read_only: true
