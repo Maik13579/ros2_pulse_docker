@@ -191,6 +191,62 @@ table=vm.runInContext('currentView="topics";renderTopics(mixedRows)',context);
 assert.equal(table.children[1].firstChild.children[3].textContent,'35.00','publisher totals sum max per publisher, not max of path sums');
 assert.equal(table.children[1].firstChild.children[4].textContent,'35.00 – 35.00','mixed receive paths add per subscription');
 
+
+// List drill-down filters never constrain node/topic maps or unrelated list pages.
+const beforeFilterRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context)));
+const endpoint=(host,container,source,node,topic,side,id,domain=42)=>({host,container,container_id:container,source_id:source,pid:id,node,topic,side,id,domain_id:domain,inter_hz:20,intra_hz:0,status:'live'});
+const mapRows=[endpoint('host-a','local','local/1','/local_node','/shared','recv',1),endpoint('host-a','local','local/1','/local_node','/output','pub',2),endpoint('host-b','remote','remote/1','/remote_pub','/shared','pub',3),endpoint('host-b','remote','remote/1','/remote_sub','/shared','recv',4),endpoint('host-b','remote','remote/1','/remote_sub','/output','recv',5),endpoint('host-b','isolated','isolated/1','/other_domain_pub','/shared','pub',6,43)];
+context.filterRegressionState={hosts:['host-a','host-b'].map(host=>({host_id:host,online:true,last_seen_s:0,snapshot:{containers:[...new Set(mapRows.filter(row=>row.host===host).map(row=>row.container_id))].map(id=>{
+  const rows=mapRows.filter(row=>row.host===host&&row.container_id===id),first=rows[0];
+  return {id,name:id,errors:[],processes:[{source_id:first.source_id,pid:first.pid,status:'live',window:{domain_id:first.domain_id,nodes:[...new Set(rows.map(row=>row.node)),...(host==='host-a'?['/empty_node']:[])],endpoints:rows}}]};
+})}})),endpoints:mapRows,topics:[],warnings:[]};
+vm.runInContext('state=filterRegressionState;document.querySelector("#domain").value="";document.querySelector("#search").value="";document.querySelector("#issues-only").checked=false;navigate({view:"hosts"})',context);
+find(ids['#content'],e=>e.tagName==='tr'&&e.children[0]?.textContent==='host-a').listeners.click[0]();
+assert.equal(vm.runInContext('hostFilter',context),'host-a');
+assert.equal(ids['#scope'].textContent,'Containers','a host is a removable list filter, not the global page title');
+let hostChip=find(ids['#scope-filters'],e=>e.dataset.scopeFilter==='host');assert(hostChip&&hostChip.textContent==='host-a ×');
+hostChip.listeners.click[0]();
+assert.equal(ids['#content'].firstChild.children[1].children.length,3,'clearing the host chip restores containers on every host');
+const hostTree=find(ids['#tree'],e=>e.tagName==='details'&&e.dataset.key==='host-a');
+find(hostTree.firstChild,e=>e.tagName==='button'&&e.textContent==='host-a').listeners.click[0]({preventDefault(){}});
+assert.equal(vm.runInContext('hostFilter',context),'host-a','sidebar host links set an explicit local list filter');
+find(ids['#metrics'],e=>e.classList.contains('metric')&&e.textContent.startsWith('Containers')).listeners.click[0]();
+assert.equal(vm.runInContext('hostFilter',context),'');
+assert.equal(ids['#content'].firstChild.children[1].children.length,3,'switching list pages does not inherit the previous host filter');
+vm.runInContext('navigate({view:"nodes",filters:{host:"host-a",container_id:"local",source_id:"local/1"}})',context);
+const nodeRenderer=context.PulseGraphs.node,topicRenderer=context.PulseGraphs.topic;
+let lastNodeModel,lastTopicRows;
+context.PulseGraphs.node=function(...args){lastNodeModel=nodeRenderer.apply(this,args);return lastNodeModel;};
+context.PulseGraphs.topic=function(rows,...args){lastTopicRows=rows;return topicRenderer.call(this,rows,...args);};
+find(ids['#content'],e=>e.tagName==='tr'&&e.children[0]?.textContent==='/local_node').listeners.click[0]();
+assert.equal(vm.runInContext('hostFilter',context),'','node navigation does not set a host filter');
+history.back();
+assert.equal(vm.runInContext('processFilter',context),'local/1','Back restores the originating list filters');
+vm.runInContext('navigate({view:"nodegraph",host:"host-a",source_id:"local/1",node:"/local_node"});hostFilter="host-b";containerFilter="isolated";processFilter="isolated/1";document.querySelector("#domain").value="43";document.querySelector("#search").value="no matching endpoints";document.querySelector("#issues-only").checked=true;render()',context);
+assert(lastNodeModel.dot.includes('/shared')&&lastNodeModel.dot.includes('/output'),'node maps retain every input/output under all list filters');
+assert.equal(ids['#scope-filters'].children.length,0,'list filter chips are absent from maps');
+assert.equal(ids['#map-domain'].textContent,'Domain 42');assert.equal(ids['#map-domain'].style.display,'inline-flex','the map identifies its own domain when the list domain differs');
+for(const topic of ['/shared','/output']){
+  const action=Object.values(lastNodeModel.actions).find(action=>action.view==='graph'&&action.topic===topic);assert(action);
+  context.topicClick=action;vm.runInContext('navigate(topicClick)',context);
+  assert.equal(vm.runInContext('hostFilter',context),'');
+  const expected=mapRows.filter(row=>row.topic===topic&&row.domain_id===42);
+  assert.deepEqual(Array.from(lastTopicRows,row=>row.source_id+':'+row.id).sort(),expected.map(row=>row.source_id+':'+row.id).sort(),'clicking a node topic includes publishers and subscribers from all hosts');
+  assert(lastTopicRows.some(row=>row.side==='pub')&&lastTopicRows.some(row=>row.side==='recv'));
+  vm.runInContext('hostFilter="host-a";containerFilter="local";processFilter="local/1";document.querySelector("#search").value="not this topic";render()',context);
+  assert.equal(lastTopicRows.length,expected.length,'an already-open topic map ignores subsequent filter changes');
+  history.back();assert.equal(vm.runInContext('currentView',context),'nodegraph');
+}
+vm.runInContext('navigate({view:"nodegraph",source_id:"local/1",node:"/empty_node"})',context);
+assert(lastNodeModel.dot.includes('/empty_node'),'nodes without endpoints remain viewable despite domain/search/issues filters');
+vm.runInContext('navigate({view:"topology"});document.querySelector("#domain").value="";document.querySelector("#issues-only").checked=false;document.querySelector("#search").value="";render()',context);
+assert.equal(vm.runInContext('hostFilter',context),'');
+assert(vm.runInContext('vizCache.get("topology").packet.dot',context).includes('/remote_pub'),'topology does not inherit a previously clicked host');
+context.PulseGraphs.node=nodeRenderer;context.PulseGraphs.topic=topicRenderer;
+context.beforeFilterRegression=beforeFilterRegression;
+vm.runInContext('state=beforeFilterRegression;hostFilter="";containerFilter="";processFilter="";currentView="topics";render()',context);
+console.log('Filter regression: removable host chips, local list filters and complete node/topic maps across hosts passed');
+
 (async()=>{
   context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};
   vm.runInContext('state.expected_rates=expectedConfig;state.warnings=[];document.querySelector("#domain").value="";document.querySelector("#issues-only").checked=false;navigate({view:"expected-rates"})',context);

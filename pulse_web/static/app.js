@@ -67,6 +67,7 @@ const domainLabel = value => value === null || value === undefined ? "?" : Strin
 const topicKey = t => JSON.stringify([t.domain_id, t.topic, t.scope]);
 
 function visibleRows() {
+  if(currentView==='graph'||currentView==='nodegraph')return state.endpoints;
   const query = $("#search").value.toLowerCase(), domain = $("#domain").value;
   return state.endpoints.filter(r => (!hostFilter || r.host === hostFilter) &&
     (!containerFilter||r.container_id===containerFilter)&&(!processFilter||r.source_id===processFilter)&&
@@ -88,6 +89,9 @@ function domainHosts(){const domain=$("#domain").value;if(!domain)return state.h
 function scopedHosts(){return domainHosts().filter(host=>!hostFilter||host.host_id===hostFilter).map(host=>({...host,snapshot:{...host.snapshot,containers:host.snapshot.containers.filter(container=>!containerFilter||container.id===containerFilter).map(container=>({...container,processes:container.processes.filter(process=>!processFilter||process.source_id===processFilter)})).filter(container=>!processFilter||container.processes.length)}})).filter(host=>(!containerFilter&&!processFilter)||host.snapshot.containers.length);}
 function renderScopeFilters(){
   const chips=[];
+  if(hostFilter&&!mapViews.includes(currentView)){
+    const host=element('button',hostFilter+' ×','scope-filter');host.title='Clear host, container and process filters';host.dataset.scopeFilter='host';host.addEventListener('click',()=>navigate({view:currentView,filters:{}}));chips.push(host);
+  }
   if(!mapViews.includes(currentView))for(const host of state.hosts)for(const container of host.snapshot.containers){
     if(container.id!==containerFilter)continue;
     const button=element('button',container.name+' ×','scope-filter');button.title='Clear container and process filters';button.addEventListener('click',()=>navigate({view:currentView,filters:{host:hostFilter}}));chips.push(button);
@@ -98,7 +102,7 @@ function renderScopeFilters(){
 }
 function renderTree() {
   const treeHosts=domainHosts().filter(h=>!issuesOnly()||issueIndex.hosts.has(h.host_id));
-  $("#all-hosts").classList.toggle("selected", !hostFilter&&!["topology","expected-rates"].includes(currentView));
+  $("#all-hosts").classList.toggle("selected",currentView==='hosts'&&!hostFilter);
   $("#open-topology").classList.toggle("selected",currentView==="topology");
   $("#open-expected-rates").classList.toggle("selected",currentView==="expected-rates");
   const signature=$("#domain").value+"|"+issuesOnly()+"|"+JSON.stringify([...issueIndex.nodes])+"|"+JSON.stringify(treeHosts.map(h=>[h.host_id,h.online,h.snapshot.collection_error,
@@ -108,7 +112,7 @@ function renderTree() {
   const root = element("div");
   const branch = (key, title, defaultOpen=false) => {const d = element("details"); d.dataset.key=key; d.open=treeExpansion.has(key)?treeExpansion.get(key):defaultOpen; const s=element("summary"); s.append(title); s.addEventListener("click",event=>{if(event.defaultPrevented||event.target.closest("button"))return;event.preventDefault();d.open=!d.open;treeExpansion.set(key,d.open);}); d.append(s); return d;};
   for (const host of treeHosts) {
-    const title = element("button", host.host_id); title.addEventListener("click", e => {e.preventDefault(); navigate({view:"containers",host:host.host_id});});
+    const title = element("button", host.host_id); title.addEventListener("click", e => {e.preventDefault(); navigate({view:"containers",filters:{host:host.host_id}});});
     const d = branch(host.host_id, title, true); d.className="tree-host";
     const dot=element("span", undefined, "dot"); if (!host.online || host.snapshot.collection_error) dot.style.background="var(--amber)";
     d.firstChild.prepend(dot); d.firstChild.append(element("span", host.online ? `${host.snapshot.containers.length}` : "OFFLINE", "tree-count"));
@@ -276,7 +280,7 @@ function renderWarnings(){
   if(!issues.length){panel.append(empty("No warnings",""));return panel;}
   const table=makeTable(["LEVEL","NODE / ENDPOINT","TOPIC","LOCATION","DOMAIN","CURRENT / EXPECTED","ISSUE",""],issues,issue=>{
     const row=element("tr",undefined,"topic-row"+(issue.ignored?" ignored-issue":"")),level=cell(),topic=cell(undefined,"topic-name");level.append(issuePill(issue.severity));if(issue.ignored)level.append(pill("IGNORED","ignored"));
-    const action=issue.node?{view:"nodegraph",host:issue.host,source_id:issue.source_id,node:issue.node}:issue.source_id?{view:"processmap",host:issue.host,container_id:issue.container_id,source_id:issue.source_id}:issue.container_id?{view:"containermap",host:issue.host,container_id:issue.container_id}:issue.topic?{view:"graph",topic:issue.topic,domain_id:issue.domain_id,scope:null}:{view:"containers",host:issue.host};
+    const action=issue.node?{view:"nodegraph",host:issue.host,source_id:issue.source_id,node:issue.node}:issue.source_id?{view:"processmap",host:issue.host,container_id:issue.container_id,source_id:issue.source_id}:issue.container_id?{view:"containermap",host:issue.host,container_id:issue.container_id}:issue.topic?{view:"graph",topic:issue.topic,domain_id:issue.domain_id,scope:null}:{view:"containers",filters:{host:issue.host}};
     row.addEventListener("click",()=>navigate(action));
     if(issue.topic){const link=element("button",issue.topic,"inline-link");link.addEventListener("click",event=>{event.stopPropagation();navigate({view:"graph",topic:issue.topic,domain_id:issue.domain_id,scope:issue.domain_id===null?issue.source_id:null});});topic.append(link);}else topic.textContent="—";
     const names=issue.node?[issue.node+(issue.side?` · ${issue.side==='recv'?'Sub':'Pub'} #${issue.id}`:"")]:issue.nodes||[];
@@ -290,14 +294,13 @@ function renderWarnings(){
 async function setIgnored(key,ignored){try{const response=await fetch(ignored?"/api/v1/warnings/ignore":`/api/v1/warnings/ignored/${key}`,ignored?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})}:{method:"DELETE"});if(!response.ok)throw Error((await response.json()).error);await loadState();}catch(error){$("#notice").textContent=error.message;}}
 let nodeChoice="";
 function routeState(){return {view:currentView,node:nodeChoice,topic:topicChoice,host:hostFilter,container:containerFilter,process:processFilter,warningScope,domain:$("#domain").value,search:$("#search").value,entity:entityChoice,issuesOnly:issuesOnly(),ignoreStale:ignoreStale()};}
-function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";hostFilter=selected.host||"";containerFilter=selected.container||"";processFilter=selected.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;render();}
+function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";const filters=mapViews.includes(currentView)||currentView==='expected-rates'?{}:selected;hostFilter=filters.host||"";containerFilter=filters.container||"";processFilter=filters.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;render();}
 function navigate(action){
   if(action.expand){mapExpansion.set(action.expand,action.open);viewBoxes.delete("topology");render();return;}
   const previous=routeState();history.replaceState({...history.state,...previous},"","#"+currentView);
-  if(action.filters){hostFilter=action.filters.host||'';containerFilter=action.filters.container_id||'';processFilter=action.filters.source_id||'';$('#search').value='';}
-  else if(Object.hasOwn(action,"host")){hostFilter=action.host;containerFilter='';processFilter='';}
-  if(mapViews.includes(action.view)){containerFilter='';processFilter='';}
-  if(action.view==='expected-rates'){hostFilter='';containerFilter='';processFilter='';$('#search').value='';}
+  const filters=mapViews.includes(action.view)||action.view==='expected-rates'?{}:action.filters||{};
+  hostFilter=filters.host||'';containerFilter=filters.container_id||'';processFilter=filters.source_id||'';
+  if(action.filters||action.view==='expected-rates')$('#search').value='';
   warningScope=action.view==='warnings'?(action.warningScope||{}):{};
   if(action.warningScope)$('#search').value='';
   if(action.view==="processmap"||action.view==="containermap"){entityChoice={host:action.host,container_id:action.container_id,source_id:action.source_id};$("#search").value="";}
@@ -307,17 +310,22 @@ function navigate(action){
 }
 function graphControls(view){const bar=element("div",undefined,"graph-top"),back=element("button","← "+view[0].toUpperCase()+view.slice(1),"subtle");back.addEventListener("click",()=>navigate({view}));bar.append(back);const legend=element("div",undefined,"transport-legend");legend.append(element("span","● Inter","transport-inter"),element("span","● Intra","transport-intra"));bar.append(legend);return bar;}
 function renderGraph(rows) {
+  rows=state.endpoints;
   const chosen=summarize(rows).find(g=>topicKey(g)===topicChoice);if(!chosen)return empty("Topic unavailable","");
-  $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value?"none":"inline-flex";
+  $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value===domainLabel(chosen.domain_id)?"none":"inline-flex";
   const selected=rows.filter(r=>r.topic===chosen.topic&&r.domain_id===chosen.domain_id&&(!chosen.scope||r.source_id===chosen.scope));
   return renderViz(PulseGraphs.topic(selected,chosen.topic,chosen.domain_id,mapGrouping),`topic/${topicChoice}`,graphControls("topics"));
 }
 function renderNodeGraph(rows){
+  rows=state.endpoints;
   const choices=new Map();
-  for(const {host,container,process:p,names} of selectedProcesses())for(const node of names){const identity={host:host.host_id,container:container.name,container_id:container.id,pid:p.pid,node,source_id:p.source_id,domain_id:p.window.domain_id};choices.set(JSON.stringify([p.source_id,node]),identity);}
+  for(const host of state.hosts)for(const container of host.snapshot.containers)for(const p of container.processes){
+    const names=new Set([...(p.window.nodes||[]),...p.window.endpoints.map(row=>row.node).filter(Boolean)]);
+    for(const node of names){const identity={host:host.host_id,container:container.name,container_id:container.id,pid:p.pid,node,source_id:p.source_id,domain_id:p.window.domain_id};choices.set(JSON.stringify([p.source_id,node]),identity);}
+  }
   for(const row of rows.filter(r=>r.node))choices.set(JSON.stringify([row.source_id,row.node]),row);
   const chosen=choices.get(nodeChoice);if(!chosen)return empty("Node unavailable","");
-  $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value?"none":"inline-flex";
+  $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value===domainLabel(chosen.domain_id)?"none":"inline-flex";
   const selected=rows.filter(r=>r.source_id===chosen.source_id&&r.node===chosen.node);
   return renderViz(PulseGraphs.node(selected,chosen,mapGrouping),`node/${nodeChoice}`,graphControls("nodes"));
 }
@@ -405,7 +413,7 @@ function render() {
   document.body.classList.toggle("map-view",mapViews.includes(currentView));
   document.body.classList.toggle("expected-view",currentView==='expected-rates');
   updateIssueIndex();const rows=visibleRows();renderTree();renderMetrics(rows);
-  let heading=hostFilter||"All hosts";
+  let heading=({hosts:'Hosts',containers:'Containers',processes:'Processes',nodes:'Nodes',topics:'Topics',pubs:'Publishers',subs:'Subscribers',endpoints:'Endpoints',topology:'Topology'})[currentView]||'All hosts';
   if(currentView==="graph"){try{heading=JSON.parse(topicChoice)[1]||heading;}catch{}}
   if(currentView==="nodegraph"){try{heading=JSON.parse(nodeChoice)[1]||heading;}catch{}}
   if(currentView==="warnings")heading=warningScope.label?'Warnings · '+warningScope.label:'Warnings';
