@@ -9,6 +9,8 @@ import time
 from pulse_docker.collect import endpoints, topic_summary
 from .warnings import RateWarnings, issue_key, source_issues, thresholds
 from .sources import retire_old_nodes
+from .rate_config import ExpectedRatesFile
+from .expected_rates import ExpectedRateWarnings, endpoint_expectation
 
 
 def validate(snapshot):
@@ -81,7 +83,7 @@ def validate(snapshot):
 
 
 class SnapshotStore:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, expected_rates=None):
         self.clock = clock
         self.lock = threading.Lock()
         self.hosts = {}
@@ -89,6 +91,8 @@ class SnapshotStore:
         self.rate_warnings = RateWarnings()
         self.ignored_warnings = set()
         self.retired_nodes = set()
+        self.expected_rates = expected_rates or ExpectedRatesFile()
+        self.expected_warnings = ExpectedRateWarnings()
 
     def put(self, snapshot):
         validate(snapshot)
@@ -114,18 +118,37 @@ class SnapshotStore:
             self.hosts[host] = {"snapshot": deepcopy(snapshot), "received": self.clock(), "retired": retired}
             current = self._current_state()
             self.rate_warnings.observe([row for row in current["endpoints"] if row["host"] == host], current["endpoints"])
+            self.expected_warnings.observe(current["endpoints"], self.expected_rates.config)
             return True
 
     def state(self, warning_percent=10, error_percent=30):
         warning_percent, error_percent = thresholds(warning_percent, error_percent)
         with self.lock:
             current = self._current_state()
+            inferred = [row for row in current["endpoints"] if row["side"] == "pub" or
+                        endpoint_expectation(self.expected_rates.config, row) is None]
             current["warnings"] = source_issues(current["hosts"]) + self.rate_warnings.issues(
-                current["endpoints"], warning_percent, error_percent)
+                inferred, warning_percent, error_percent) + self.expected_warnings.issues(
+                    current["endpoints"], self.expected_rates.config, warning_percent, error_percent)
+            current["expected_rates"] = self.expected_rates.document()
             for issue in current["warnings"]:
                 issue["key"] = issue_key(issue)
                 issue["ignored"] = issue["key"] in self.ignored_warnings
             return current
+
+    def expected_config(self):
+        with self.lock:
+            return self.expected_rates.document()
+
+    def save_expected_config(self, value):
+        if not isinstance(value, dict):
+            raise ValueError("Expected an expected-rates document")
+        with self.lock:
+            config = {key: item for key, item in value.items() if key != "revision"}
+            saved = self.expected_rates.save(config, value.get("revision"))
+            self.expected_warnings = ExpectedRateWarnings()
+            self.rate_warnings = RateWarnings()
+            return saved
 
     def ignore_warning(self, key):
         self._warning_key(key)
@@ -197,5 +220,6 @@ class SnapshotStore:
             self.hosts.clear()
             self.hidden_containers.clear()
             self.rate_warnings = RateWarnings()
+            self.expected_warnings = ExpectedRateWarnings()
             self.ignored_warnings.clear()
             self.retired_nodes.clear()

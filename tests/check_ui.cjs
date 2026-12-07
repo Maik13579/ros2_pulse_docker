@@ -12,11 +12,13 @@ class Element {
   setAttribute(key,value){this.attributes[key]=String(value);}
   getAttribute(key){return this.attributes[key];}
   removeAttribute(key){delete this.attributes[key];}
+  setCustomValidity(message){this.validationMessage=message;}
+  reportValidity(){return !this.validationMessage;}
   addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
   closest(tag){return this.tagName===tag?this:this.parentNode?.closest(tag)||null;}
   get classList(){return {contains:name=>this.className.split(' ').includes(name),toggle:(name,on)=>{const s=new Set(this.className.split(' ').filter(Boolean));if(on)s.add(name);else s.delete(name);this.className=[...s].join(' ');},add:name=>{this.className+=' '+name;}};}
 }
-const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale'])ids['#'+id]=new Element('div');
+const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','open-expected-rates','expected-actions','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale'])ids['#'+id]=new Element('div');
 ids['#ignore-stale'].checked=true;
 ids['#connection span:last-child']=new Element('span');
 const views=['processmap','containermap','hosts','pubs','subs','containers','processes','nodes','topics','endpoints','warnings','topology','graph','nodegraph'];
@@ -26,6 +28,7 @@ const history={get state(){return entries[historyIndex];},replaceState(value){en
 const context={console,document:{body:new Element('body'),querySelector:s=>ids[s],querySelectorAll:()=>tabs,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t)},fetch:()=>new Promise(()=>{}),setTimeout:()=>{},location:{origin:'http://monitor:8080'},history,addEventListener(name,handler){events[name]=handler;},Worker:class{postMessage(){}},};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('pulse_web/static/graphs.js','utf8'),context);
+vm.runInContext(fs.readFileSync('pulse_web/static/expected-rates.js','utf8'),context);
 vm.runInContext(fs.readFileSync('pulse_web/static/app.js','utf8'),context);
 context.sample={hosts:[{host_id:'host-a',online:true,last_seen_s:0,snapshot:{containers:[{id:'one',name:'pubs',service:'pubs',errors:[],resources:{cpu_percent:2,memory_bytes:1048576},processes:[{pid:15,source_id:'host-a/one/15',status:'live',window:{domain_id:42,nodes:['/talker'],endpoints:[{node:'/talker',topic:'/scan',side:'pub',id:1,inter_hz:20,intra_hz:0}]}}]},{id:'two',name:'subs',service:'subs',errors:[],resources:{cpu_percent:42,memory_bytes:2097152},processes:[{pid:15,source_id:'host-a/two/15',status:'live',window:{domain_id:42,nodes:['/listener'],endpoints:[{node:'/listener',topic:'/scan',side:'recv',id:2,inter_hz:20,intra_hz:0}]}}]}]}}],endpoints:[{host:'host-a',container:'pubs',container_id:'one',source_id:'host-a/one/15',pid:15,node:'/talker',topic:'/scan',domain_id:42,side:'pub',id:1,inter_hz:20,intra_hz:0,status:'live'},{host:'host-a',container:'subs',container_id:'two',source_id:'host-a/two/15',pid:15,node:'/listener',topic:'/scan',domain_id:42,side:'recv',id:2,inter_hz:20,intra_hz:0,status:'live'}],topics:[]};
 vm.runInContext('state=sample;render()',context);
@@ -187,3 +190,53 @@ context.mixedRows=[{...context.sample.endpoints[0],id:1,inter_hz:10,intra_hz:0},
 table=vm.runInContext('currentView="topics";renderTopics(mixedRows)',context);
 assert.equal(table.children[1].firstChild.children[3].textContent,'35.00','publisher totals sum max per publisher, not max of path sums');
 assert.equal(table.children[1].firstChild.children[4].textContent,'35.00 – 35.00','mixed receive paths add per subscription');
+
+(async()=>{
+  context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};
+  vm.runInContext('state.expected_rates=expectedConfig;state.warnings=[];document.querySelector("#domain").value="";document.querySelector("#issues-only").checked=false;navigate({view:"expected-rates"})',context);
+  assert.equal(ids['#scope'].textContent,'Expected Rates');
+  let topic=find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/scan');
+  assert(topic&&!topic.open);topic.firstChild.listeners.click[0]({target:topic.firstChild,preventDefault(){}});
+  vm.runInContext('render()',context);
+  assert.equal(find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/scan').open,true,'topic expansion survives live updates');
+  const page=ids['#content'].firstChild;
+  let rate=find(page,e=>e.tagName==='input'&&e.dataset.rateTopic==='/scan');
+  rate.value='25';rate.listeners.input[0]();vm.runInContext('render()',context);
+  assert.equal(ids['#content'].firstChild,page,'polls keep editable fields in place');
+  assert.equal(find(page,e=>e.tagName==='input'&&e.dataset.rateTopic==='/scan').value,'25');
+  assert(page.textContent.includes('0.00 HzMISSING'),'unknown node rules display zero without a warning');
+  assert(page.textContent.includes('20.00 Hz · D42'),'rates remain per domain');
+  vm.runInContext('state.endpoints.push({...state.endpoints[1],id:99,inter_hz:8,intra_hz:0});state.warnings=[{...state.endpoints[1],id:99,kind:"expected_endpoint_rate",configured:true,severity:"error",key:"expected",received_hz:8,expected_hz:20,expected_rate:"20",direction:"low",deviation_percent:60,message:"Receive rate low"}];render()',context);
+  const rule=find(page,e=>e.className==='rate-rule rate-error');
+  assert(rule&&rule.textContent.includes('/listener')&&rule.textContent.includes('8.00 – 20.00'),'same-node subscriptions show individual rates, never their sum');
+  assert(find(rule,e=>e.tagName==='details'&&e.textContent.includes('#99')),'individual endpoint IDs are inspectable');
+  ids['#domain'].value='42';vm.runInContext('render()',context);
+  assert(!find(page,e=>e.className==='rate-current'&&e.textContent.includes('D42')),'selected domain does not repeat in rate cells');
+  let nodeRate=find(page,e=>e.dataset.rateNode==='/listener');
+  nodeRate.value='20';nodeRate.listeners.input[0]();
+  let resolveSave;const savedRequests=[];
+  context.fetch=(path,options)=>{
+    savedRequests.push({path,options});
+    if(path==='/api/v1/expected-rates')return new Promise(resolve=>{resolveSave=resolve;});
+    return Promise.resolve({ok:true,json:async()=>vm.runInContext('state',context)});
+  };
+  const pending=find(ids['#expected-actions'],e=>e.dataset.saveRates==='true').listeners.click[0]();
+  assert.equal(savedRequests[0].path,'/api/v1/expected-rates');
+  const sent=JSON.parse(savedRequests[0].options.body);assert.equal(sent.topics['/scan'].expected_rate,'25');
+  nodeRate.value='21';nodeRate.listeners.input[0]();
+  resolveSave({ok:true,json:async()=>({...sent,revision:'saved'})});await pending;
+  assert(ids['#expected-actions'].textContent.includes('newer edits'),'in-flight saves preserve subsequent edits');
+  assert.equal(nodeRate.value,'21');
+  const pendingAgain=find(ids['#expected-actions'],e=>e.dataset.saveRates==='true').listeners.click[0]();
+  const last=JSON.parse(savedRequests.at(-1).options.body);assert.equal(last.revision,'saved');assert.equal(last.topics['/scan'].sub['/listener'],'21');
+  resolveSave({ok:true,json:async()=>({...last,revision:'saved2'})});await pendingAgain;
+  assert(find(ids['#expected-actions'],e=>e.dataset.saveRates==='true').disabled,'successful save clears dirty state');
+  let add=find(ids['#content'],e=>e.tagName==='form'&&e.children[0]?.placeholder==='Topic name');
+  add.children[0].value='/new_topic';add.children[1].value='';add.listeners.submit[0]({preventDefault(){}});
+  topic=find(ids['#content'],e=>e.tagName==='details'&&e.dataset.rateTopic==='/new_topic');assert(topic&&topic.open,'new unknown topics are editable and expanded');
+  add=find(topic,e=>e.tagName==='form');add.children[0].value='/new_node';add.children[1].value='10-15';add.listeners.submit[0]({preventDefault(){}});
+  assert(find(ids['#content'],e=>e.dataset.rateNode==='/new_node'),'manual names are accepted alongside autocomplete suggestions');
+  vm.runInContext('state.hosts=[];state.endpoints=[];render()',context);
+  assert(ids['#content'].textContent.includes('/new_topic'),'configuration remains available without agents');
+  console.log('Expected Rates UI: editing, per-endpoint display, missing nodes, persistence requests and concurrent edits passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

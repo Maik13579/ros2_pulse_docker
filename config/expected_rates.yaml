@@ -1,0 +1,4 @@
+# Rates are Hz: a number or a range, for example 20 or 10-15.
+# Blank topic rates have no aggregate expectation. Node rules check each endpoint.
+version: 1
+topics: {}

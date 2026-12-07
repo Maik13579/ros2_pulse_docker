@@ -3,5 +3,10 @@ services:
     build: .
     ports:
       - "8080:8080"
+    volumes:
+      - expected_rates:/app/config
     restart: unless-stopped
     read_only: true
+
+volumes:
+  expected_rates:

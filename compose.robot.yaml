@@ -10,9 +10,11 @@ services:
     ports:
       - "8080:8080"
     environment:
+      PULSE_EXPECTED_RATES_FILE: /config/expected_rates.yaml
       # Optional override from the shell or .env; otherwise use the host name.
       PULSE_DOCKER_HOST_ID:
     volumes:
+      - ./config:/config
       - type: bind
         source: "${PULSE_DOCKER_SOCKET:-/var/run/docker.sock}"
         target: /var/run/docker.sock

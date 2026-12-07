@@ -18,6 +18,7 @@ const issuesOnly=()=>$("#issues-only").checked;
 const ignoreStale=()=>$("#ignore-stale").checked;
 const worst=(...levels)=>levels.filter(Boolean).sort((a,b)=>severityRank[b]-severityRank[a])[0];
 function matchesIssueScope(issue,scope){
+  if(issue.affected?.length)return issue.affected.some(member=>matchesIssueScope({...issue,...member,affected:undefined},scope));
   for(const key of ['host','container_id','source_id','node'])if(scope[key]&&issue[key]&&issue[key]!==scope[key])return false;
   if(scope.node&&issue.nodes?.length&&!issue.nodes.includes(scope.node))return false;
   return !Object.hasOwn(scope,'domain_id')||!Object.hasOwn(issue,'domain_id')||scope.domain_id===issue.domain_id;
@@ -27,11 +28,12 @@ function updateIssueIndex(){
   const fresh=()=>Object.fromEntries(['hosts','containers','processes','nodes','topics','endpoints'].map(key=>[key,new Map()])),direct=fresh();issueIndex=fresh();
   const mark=(map,key,level)=>{if(level)map.set(key,worst(map.get(key),level));};
   const domain=$("#domain").value;
-  for(const issue of state.warnings||[]){
+  for(const issue of (state.warnings||[]).flatMap(issue=>issue.affected?.length?issue.affected.map(member=>({...issue,...member,affected:undefined})):issue)){
     if(issue.ignored||(ignoreStale()&&issue.kind==='source_stale'))continue;
     if(!matchesIssueScope(issue,listScope()))continue;
     if(domain&&Object.hasOwn(issue,'domain_id')&&domainLabel(issue.domain_id)!==domain)continue;
     const level=issue.severity;
+    if(issue.topic)mark(issueIndex.topics,topicKey({...issue,scope:issue.domain_id===null?issue.source_id:null}),level);
     if(issue.side&&Object.hasOwn(issue,'id'))mark(direct.endpoints,endpointKey(issue),level);
     else if(issue.source_id)mark(direct.processes,issue.source_id,level);
     else if(issue.container_id)mark(direct.containers,containerKey(issue.host,issue.container_id),level);
@@ -94,8 +96,9 @@ function renderScopeFilters(){
 }
 function renderTree() {
   const treeHosts=domainHosts().filter(h=>!issuesOnly()||issueIndex.hosts.has(h.host_id));
-  $("#all-hosts").classList.toggle("selected", !hostFilter&&currentView!=="topology");
+  $("#all-hosts").classList.toggle("selected", !hostFilter&&!["topology","expected-rates"].includes(currentView));
   $("#open-topology").classList.toggle("selected",currentView==="topology");
+  $("#open-expected-rates").classList.toggle("selected",currentView==="expected-rates");
   const signature=$("#domain").value+"|"+issuesOnly()+"|"+JSON.stringify([...issueIndex.nodes])+"|"+JSON.stringify(treeHosts.map(h=>[h.host_id,h.online,h.snapshot.collection_error,
     h.snapshot.containers.map(c=>[c.id,c.errors.length,c.processes.map(p=>[p.source_id,p.status,p.window.nodes,p.window.endpoints.map(e=>e.node)])])]));
   if(signature===treeSignature)return;
@@ -269,15 +272,15 @@ function renderWarnings(){
   toggle.type="checkbox";toggle.checked=showIgnored;toggle.dataset.showIgnored="true";toggle.addEventListener("change",()=>{showIgnored=toggle.checked;render();});label.append(toggle,element("span",`Show ignored (${issueRows(true).filter(issue=>issue.ignored).length})`));controls.append(label);panel.append(controls);
   if(Object.keys(warningScope).length){const clear=element('button','All warnings','subtle');clear.addEventListener('click',()=>navigate({view:'warnings'}));controls.append(clear);}
   if(!issues.length){panel.append(empty("No warnings",""));return panel;}
-  const table=makeTable(["LEVEL","NODE / ENDPOINT","TOPIC","LOCATION","DOMAIN","RECEIVED / EXPECTED","ISSUE",""],issues,issue=>{
+  const table=makeTable(["LEVEL","NODE / ENDPOINT","TOPIC","LOCATION","DOMAIN","CURRENT / EXPECTED","ISSUE",""],issues,issue=>{
     const row=element("tr",undefined,"topic-row"+(issue.ignored?" ignored-issue":"")),level=cell(),topic=cell(undefined,"topic-name");level.append(issuePill(issue.severity));if(issue.ignored)level.append(pill("IGNORED","ignored"));
-    const action=issue.node?{view:"nodegraph",host:issue.host,source_id:issue.source_id,node:issue.node}:issue.source_id?{view:"processmap",host:issue.host,container_id:issue.container_id,source_id:issue.source_id}:issue.container_id?{view:"containermap",host:issue.host,container_id:issue.container_id}:{view:"containers",host:issue.host};
+    const action=issue.node?{view:"nodegraph",host:issue.host,source_id:issue.source_id,node:issue.node}:issue.source_id?{view:"processmap",host:issue.host,container_id:issue.container_id,source_id:issue.source_id}:issue.container_id?{view:"containermap",host:issue.host,container_id:issue.container_id}:issue.topic?{view:"graph",topic:issue.topic,domain_id:issue.domain_id,scope:null}:{view:"containers",host:issue.host};
     row.addEventListener("click",()=>navigate(action));
     if(issue.topic){const link=element("button",issue.topic,"inline-link");link.addEventListener("click",event=>{event.stopPropagation();navigate({view:"graph",topic:issue.topic,domain_id:issue.domain_id,scope:issue.domain_id===null?issue.source_id:null});});topic.append(link);}else topic.textContent="—";
     const names=issue.node?[issue.node+(issue.side?` · ${issue.side==='recv'?'Sub':'Pub'} #${issue.id}`:"")]:issue.nodes||[];
     const node=listCell(names,`warning/${issue.key}/nodes`),location=cell(),rate=cell(undefined,"numeric");
-    location.append(element("div",issue.host));if(issue.container)location.append(element("div",issue.container,"muted"));if(issue.pid!==undefined)location.append(element("div",`PID ${issue.pid}`,"muted"));
-    if(issue.received_hz===undefined)rate.textContent="—";else rate.append(element("div",`${hz(issue.received_hz)} / ${hz(issue.expected_hz)} Hz`),element("div",`${hz(issue.deficit_percent)}% below`,"muted"));
+    location.append(element("div",issue.host||"All publishers"));if(issue.container)location.append(element("div",issue.container,"muted"));if(issue.pid!==undefined)location.append(element("div",`PID ${issue.pid}`,"muted"));
+    if(issue.received_hz===undefined)rate.textContent="—";else rate.append(element("div",`${hz(issue.received_hz)} / ${issue.expected_rate||hz(issue.expected_hz)} Hz`),element("div",`${hz(issue.deviation_percent??issue.deficit_percent)}% ${issue.direction==='high'?'above':'below'}`,"muted"));
     const actionCell=cell(),ignore=element("button",issue.ignored?"Restore":"Ignore","subtle");ignore.dataset.ignoreIssue=issue.key;ignore.addEventListener("click",event=>{event.stopPropagation();setIgnored(issue.key,!issue.ignored);});actionCell.append(ignore);
     row.append(level,node,topic,location,cell(Object.hasOwn(issue,"domain_id")?domainLabel(issue.domain_id):"—","numeric"),rate,cell(issue.message),actionCell);return row;
   });table.className="warnings-table";panel.append(table);return panel;
@@ -292,6 +295,7 @@ function navigate(action){
   if(action.filters){hostFilter=action.filters.host||'';containerFilter=action.filters.container_id||'';processFilter=action.filters.source_id||'';$('#search').value='';}
   else if(Object.hasOwn(action,"host")){hostFilter=action.host;containerFilter='';processFilter='';}
   if(mapViews.includes(action.view)){containerFilter='';processFilter='';}
+  if(action.view==='expected-rates'){hostFilter='';containerFilter='';processFilter='';$('#search').value='';}
   warningScope=action.view==='warnings'?(action.warningScope||{}):{};
   if(action.warningScope)$('#search').value='';
   if(action.view==="processmap"||action.view==="containermap"){entityChoice={host:action.host,container_id:action.container_id,source_id:action.source_id};$("#search").value="";}
@@ -397,11 +401,13 @@ function renderTopology(rows){
 function render() {
   $("#map-domain").style.display="none";
   document.body.classList.toggle("map-view",mapViews.includes(currentView));
+  document.body.classList.toggle("expected-view",currentView==='expected-rates');
   updateIssueIndex();const rows=visibleRows();renderTree();renderMetrics(rows);
   let heading=hostFilter||"All hosts";
   if(currentView==="graph"){try{heading=JSON.parse(topicChoice)[1]||heading;}catch{}}
   if(currentView==="nodegraph"){try{heading=JSON.parse(nodeChoice)[1]||heading;}catch{}}
   if(currentView==="warnings")heading=warningScope.label?'Warnings · '+warningScope.label:'Warnings';
+  if(currentView==='expected-rates')heading='Expected Rates';
   $("#scope").textContent=heading;
   renderScopeFilters();
   document.querySelectorAll("[data-view]").forEach(e=>e.classList.toggle("active",e.dataset.view===currentView));
@@ -409,7 +415,8 @@ function render() {
   const errors=state.hosts.flatMap(h=>h.snapshot.containers.flatMap(c=>c.errors.map(e=>`${h.host_id} / ${c.name}: ${e.error}`)));
   const offline=state.hosts.filter(h=>!h.online).length;
   $("#notice").textContent=errors.length?`${errors.length} read error(s). ${errors[0]}`:offline?`${offline} host(s) offline. Last measurements are shown as stale.`:"";
-  const content=!state.hosts.length?empty("No hosts","",true):
+  ExpectedRates.actions();
+  const content=currentView==='expected-rates'?ExpectedRates.render():!state.hosts.length?empty("No hosts","",true):
     currentView==="warnings"?renderWarnings():currentView==="hosts"?renderHosts():currentView==="containers"?renderContainers():currentView==="processes"?renderProcesses():currentView==="nodes"?renderNodes(rows):currentView==="topology"?renderTopology(rows):currentView==="nodegraph"?renderNodeGraph(rows):currentView==="processmap"||currentView==="containermap"?renderEntityMap(rows):!rows.length?empty("No matching endpoints",""):
     currentView==="topics"?renderTopics(rows):currentView==="endpoints"?renderEndpoints(rows):currentView==="pubs"?renderEndpoints(rows.filter(r=>r.side==="pub")):currentView==="subs"?renderEndpoints(rows.filter(r=>r.side==="recv")):renderGraph(rows);
   if($("#content").firstChild!==content)$("#content").replaceChildren(content);
@@ -434,6 +441,7 @@ function changeThresholds(){warningPercent=Math.max(0,Math.min(99,Number($("#war
 $("#warning-threshold").addEventListener("change",changeThresholds);$("#error-threshold").addEventListener("change",changeThresholds);
 $("#all-hosts").addEventListener("click",()=>navigate({view:"hosts",host:""}));
 $("#open-topology").addEventListener("click",()=>navigate({view:"topology"}));
+$("#open-expected-rates").addEventListener("click",()=>navigate({view:"expected-rates"}));
 $("#reset").addEventListener("click",()=>removeData("/api/v1/state"));
 function closeMap(){if(history.state?.from)history.back();else navigate({view:"topics"});}
 $("#close-map").addEventListener("click",closeMap);

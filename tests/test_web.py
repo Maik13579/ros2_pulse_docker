@@ -107,7 +107,9 @@ class StoreTests(unittest.TestCase):
     def test_reset_clears_all_monitor_state(self):
         self.store.put(snapshot())
         self.store.reset()
-        self.assertEqual(self.store.state(), {"hosts": [], "endpoints": [], "topics": [], "warnings": []})
+        state = self.store.state()
+        self.assertEqual({key: state[key] for key in ("hosts", "endpoints", "topics", "warnings")},
+                         {"hosts": [], "endpoints": [], "topics": [], "warnings": []})
 
     def replacement(self, old_status="exited", new_status="live", new_domain=42):
         data = snapshot()
