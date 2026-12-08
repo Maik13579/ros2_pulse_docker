@@ -297,6 +297,25 @@ context.beforeZeroRateRegression=beforeZeroRateRegression;
 vm.runInContext('state=beforeZeroRateRegression;currentView="topics";render()',context);
 console.log('Zero-rate regression: lists/maps, domain isolation, cross-host activity and zero-rate failure visibility passed');
 
+
+const beforeLanguageRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context)));
+vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].language="python";state.hosts[0].snapshot.containers[1].processes[0].language="cpp";for(const row of state.endpoints)row.language=row.side==="pub"?"python":"cpp";navigate({view:"processes"})',context);
+let languageTable=ids['#content'].firstChild;
+assert(find(languageTable,e=>e.classList.contains('lang-python')&&e.textContent==='py'));
+assert(find(languageTable,e=>e.classList.contains('lang-cpp')&&e.textContent==='c++'));
+vm.runInContext('navigate({view:"nodes"})',context);
+let typedNode=find(ids['#content'],e=>e.tagName==='tr'&&e.children[0]?.textContent==='/talker');
+assert(find(typedNode,e=>e.classList.contains('lang-python')),'node list inherits its owning process language');
+assert(find(ids['#tree'],e=>e.classList.contains('lang-cpp')),'sidebar processes and nodes display language badges');
+vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].language="mixed";for(const row of state.endpoints.filter(row=>row.source_id==="host-a/one/15"))row.language="mixed";render()',context);
+assert(find(ids['#tree'],e=>e.classList.contains('lang-mixed')),'language refresh updates the tree without discarding its expansion state');
+vm.runInContext('navigate({view:"nodegraph",source_id:"host-a/one/15",node:"/talker"})',context);
+assert(vm.runInContext('vizCache.get("node").packet.dot',context).includes('#3b2b53'));
+assert(find(ids['#content'],e=>e.className==='language-legend'),'graphs explain language colors using a compact legend');
+context.beforeLanguageRegression=beforeLanguageRegression;
+vm.runInContext('state=beforeLanguageRegression;currentView="topics";render()',context);
+console.log('Language UI: process/node lists, tree refresh and graph colors passed');
+
 (async()=>{
   context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};
   vm.runInContext('state.expected_rates=expectedConfig;state.warnings=[];document.querySelector("#domain").value="";document.querySelector("#issues-only").checked=false;navigate({view:"expected-rates"})',context);

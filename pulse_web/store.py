@@ -45,6 +45,8 @@ def validate(snapshot):
                 raise ValueError("Invalid process PID")
             if process.get("status") not in ("live", "stale", "starting", "exited"):
                 raise ValueError("Invalid process status")
+            if process.get("language", "unknown") not in ("python", "cpp", "mixed", "unknown"):
+                raise ValueError("Invalid process language")
             age = process.get("age_s")
             if not isinstance(age, (int, float)) or not math.isfinite(age) or age < 0:
                 raise ValueError("Invalid source age")

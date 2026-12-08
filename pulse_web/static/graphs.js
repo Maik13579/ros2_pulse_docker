@@ -1,5 +1,8 @@
 "use strict";
 globalThis.PulseGraphs = {
+  languages:{python:{label:'py',color:'#73a7ff',fill:'#193a57'},cpp:{label:'c++',color:'#70cbaa',fill:'#174238'},mixed:{label:'mixed',color:'#c39bff',fill:'#3b2b53'}},
+  languageSuffix(language){return this.languages[language]?' · '+this.languages[language].label:'';},
+  languageStyle(language){const info=this.languages[language];return info?`,style="rounded,filled",fillcolor="${info.fill}",color="${info.color}"`:'';},
   defaults: [
     'digraph pulse { graph [rankdir=LR,bgcolor="transparent",pad=.35,nodesep=.35,ranksep=1.1,fontname="sans-serif",fontsize=11,fontcolor="#e6edf7"];',
     'node [shape=box,style="rounded,filled",fillcolor="#17263e",color="#405b82",fontcolor="#e6edf7",fontname="sans-serif",fontsize=11,margin=".16,.11"];',
@@ -14,13 +17,14 @@ globalThis.PulseGraphs = {
     lines.push('edge [color="#edf2fa",fillcolor="#edf2fa"];');
     if(!connections)lines.push('graph [pack=true,packmode="array_u2"];');
     const rowKey=r=>JSON.stringify([r.source_id,r.side,r.id]);
-    const group=(key,label,count,visible,level,scope,children)=>{
+    const group=(key,label,count,visible,level,scope,children,language)=>{
       if(!visible)return children();
       const id=`v${serial++}`,open=expansion.has(key)?expansion.get(key):true;
       actions[id]={expand:key,open:!open};
       if(level)Object.assign(actions[id],{warningScope:scope,severity:level});
-      if(!open){lines.push(`${id} [id=${q(id)},label=${q('+ '+label+'\n'+count)}${this.issueStyle(level)}];`);return id;}
-      lines.push(`subgraph cluster_${id} { graph [id=${q(id)},label=${q('− '+label)},labelloc=t,labeljust=l,style=rounded,color="#3c577e",fontcolor="#e6edf7",penwidth=1,margin=14,packmode="array_u2"${this.issueStyle(level)}];`);
+      label+=this.languageSuffix(language);
+      if(!open){lines.push(`${id} [id=${q(id)},label=${q('+ '+label+'\n'+count)}${this.languageStyle(language)}${this.issueStyle(level)}];`);return id;}
+      lines.push(`subgraph cluster_${id} { graph [id=${q(id)},label=${q('− '+label)},labelloc=t,labeljust=l,style=rounded,color="#3c577e",fontcolor="#e6edf7",penwidth=1,margin=14,packmode="array_u2"${this.languageStyle(language)}${this.issueStyle(level)}];`);
       let first=children();if(!first){first=`v${serial++}`;lines.push(`${first} [label=${q(count)}];`);}lines.push('}');return first;
     };
     for(const host of hosts){
@@ -35,12 +39,12 @@ globalThis.PulseGraphs = {
                 let firstNode;
                 for(const name of names){
                   const id=`v${serial++}`,owned=processRows.filter(r=>r.node===name),level=health.nodes?.get(q([p.source_id,name]));
-                  lines.push(`${id} [id=${q(id)},label=${q(name)}${this.issueStyle(level)}];`);
+                  lines.push(`${id} [id=${q(id)},label=${q(name+this.languageSuffix(p.language))}${this.languageStyle(p.language)}${this.issueStyle(level)}];`);
                   actions[id]={view:level?'warnings':'nodegraph',source_id:p.source_id,node:name};
                   if(level)actions[id].warningScope={host:host.host_id,container_id:c.id,source_id:p.source_id,node:name,domain_id:p.window.domain_id??null,label:name};
                   for(const r of owned)owners.set(rowKey(r),id);firstNode=firstNode||id;
                 }return firstNode;
-              });
+              },p.language);
               for(const r of processRows)if(!owners.has(rowKey(r)))owners.set(rowKey(r),processOwner);firstProcess=firstProcess||processOwner;
             }return firstProcess;
           });
@@ -99,12 +103,12 @@ globalThis.PulseGraphs = {
           for(const source of [...new Set(endpoints.map(r=>r.source_id))]){
             const group=endpoints.filter(r=>r.source_id===source),processId=`process_${serial++}`;
             if(grouping.process!==false){
-              lines.push(`subgraph cluster_${serial++} { graph [id=${q(processId)},label=${q('PID '+group[0].pid)},style=rounded,color="#253957",margin=10];`);
+              lines.push(`subgraph cluster_${serial++} { graph [id=${q(processId)},label=${q('PID '+group[0].pid+this.languageSuffix(group[0].language))},style=rounded,color="#253957",margin=10${this.languageStyle(group[0].language)}];`);
               actions[processId]={view:'processmap',host,container_id:cid,source_id:source};
             }
             for(const row of group){
               const id=`endpoint_${serial++}`;
-              lines.push(`${id} [id=${q(id)},label=${q((row.node||'Unknown owner')+'\n#'+row.id)}];`);
+              lines.push(`${id} [id=${q(id)},label=${q((row.node||'Unknown owner')+'\n#'+row.id+this.languageSuffix(row.language))}${this.languageStyle(row.language)}];`);
               if(row.node)actions[id]={view:'nodegraph',host,source_id:row.source_id,node:row.node};
               this.connect(edges,side==='pub'?id:'topic',side==='pub'?'topic':id,row);
             }
@@ -125,10 +129,10 @@ globalThis.PulseGraphs = {
       actions.node_container={view:'containermap',host:identity.host,container_id:identity.container_id};
     }
     if(grouping.process!==false){
-      lines.push(`subgraph cluster_node_process { graph [id="node_process",label=${q('PID '+identity.pid)},style=rounded,color="#253957",margin=10];`);
+      lines.push(`subgraph cluster_node_process { graph [id="node_process",label=${q('PID '+identity.pid+this.languageSuffix(identity.language))},style=rounded,color="#253957",margin=10${this.languageStyle(identity.language)}];`);
       actions.node_process={view:'processmap',host:identity.host,container_id:identity.container_id,source_id:identity.source_id};
     }
-    const center=this.endpointNode('center',identity.node,rows,',fillcolor="#203b64",color="#6090d0"');
+    const center=this.endpointNode('center',identity.node+this.languageSuffix(identity.language),rows,',fillcolor="#203b64",color="#6090d0"'+this.languageStyle(identity.language));
     lines.push(center.dot);
     for(const level of ['process','container','host'])if(grouping[level]!==false)lines.push('}');
     for(const row of rows){
@@ -148,13 +152,13 @@ globalThis.PulseGraphs = {
     for(const process of processes){
       const cluster=`process_${serial++}`;
       if(grouping.process!==false){
-        lines.push(`subgraph cluster_${cluster} { graph [id=${q(cluster)},label=${q('PID '+process.pid+(showDomains?' · D'+(process.window.domain_id??'?'):''))},style=rounded,color="#253957",margin=10];`);
+        lines.push(`subgraph cluster_${cluster} { graph [id=${q(cluster)},label=${q('PID '+process.pid+(showDomains?' · D'+(process.window.domain_id??'?'):'')+this.languageSuffix(process.language))},style=rounded,color="#253957",margin=10${this.languageStyle(process.language)}];`);
         actions[cluster]={view:'processmap',host:identity.host,container_id:identity.container_id,source_id:process.source_id};
       }
       const names=[...new Set([...(process.window.nodes||[]),...process.window.endpoints.map(e=>e.node).filter(Boolean)])];
       if(!names.length)lines.push(`empty_${serial++} [label="No observed nodes"];`);
       for(const name of names){
-        const id=`node_${serial++}`,nodeRows=rows.filter(row=>row.source_id===process.source_id&&row.node===name),node=this.endpointNode(id,name,nodeRows);
+        const id=`node_${serial++}`,nodeRows=rows.filter(row=>row.source_id===process.source_id&&row.node===name),node=this.endpointNode(id,name+this.languageSuffix(process.language),nodeRows,this.languageStyle(process.language));
         lines.push(node.dot);owners.set(JSON.stringify([process.source_id,name]),node);actions[id]={view:'nodegraph',host:identity.host,source_id:process.source_id,node:name};
       }
       if(grouping.process!==false)lines.push('}');

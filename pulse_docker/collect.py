@@ -26,11 +26,13 @@ def container_metadata(detail):
 
 
 def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
-            metadata_only=False, resources=None):
+            metadata_only=False, resources=None, process_cache=None):
     candidates = [c for c in client.containers()
                   if not names or any(c["Id"].startswith(n) or
                      any(name.lstrip("/") == n for name in c["Names"]) for n in names)]
     reader = Path(__file__).with_name("reader.py").read_text()
+    if process_cache is None:
+        process_cache = {}
 
     def fetch(candidate):
         fallback = {"id": candidate["Id"], "name": candidate["Names"][0].lstrip("/"),
@@ -42,8 +44,11 @@ def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
                 raise DockerError("pulse_docker label must contain an absolute directory path")
             if not metadata_only:
                 # One short-lived reader for ALL process files in this container.
+                cache_key = (host_id, container["id"], container["started_at"])
                 result = json.loads(client.exec(container["id"],
-                    ["python3", "-c", reader, path, str(read_limit)]))
+                    ["python3", "-c", reader, path, str(read_limit),
+                     json.dumps(process_cache.get(cache_key, {}), separators=(",", ":"))]))
+                process_cache[cache_key] = result.pop("process_cache", {})
                 container.update(result)
             if resources is not None:
                 try:
@@ -64,6 +69,10 @@ def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
         containers = sorted(pool.map(fetch, candidates), key=lambda c: c["name"])
     if resources is not None:
         resources.retain({c["id"] for c in containers})
+    active = {(host_id, c["id"], c.get("started_at")) for c in containers}
+    for key in list(process_cache):
+        if key not in active:
+            del process_cache[key]
     return {"schema_version": 1, "host_id": host_id,
             "collected_at_ns": str(time.time_ns()), "containers": containers}
 
@@ -93,6 +102,7 @@ def endpoints(snapshot, domain=None, node=None, topic=None):
                     "host": snapshot["host_id"], "container": container["name"],
                     "container_id": container["id"], "pid": process["pid"],
                     "source_id": process["source_id"], "domain_id": actual_domain,
+                    "language": process.get("language", "unknown"),
                     "node": endpoint.get("node"), "topic": endpoint["topic"],
                     "side": endpoint["side"], "id": endpoint.get("id"),
                     "inter_hz": rates[0], "intra_hz": rates[1],

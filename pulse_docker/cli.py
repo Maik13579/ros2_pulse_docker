@@ -103,12 +103,13 @@ def view(snapshot, options):
                             "container": container["name"], "pid": process["pid"],
                             "source_id": process["source_id"], "domain_id": actual_domain,
                             "node": name, "status": process["status"],
+                            "language": process.get("language", "unknown"),
                             "publishers": 0, "subscriptions": 0}
         for row in rows:
             key = row["source_id"], row["node"]
             group = groups.setdefault(key, {**{k: row[k] for k in
                 ("container", "pid", "source_id", "domain_id", "node", "status")},
-                "publishers": 0, "subscriptions": 0})
+                "language": row.get("language", "unknown"), "publishers": 0, "subscriptions": 0})
             field = "publishers" if row["side"] == "pub" else "subscriptions"
             group[field] = group.get(field, 0) + 1
         return list(groups.values())
@@ -116,6 +117,7 @@ def view(snapshot, options):
         return [{"container": container["name"],
                  **{k: p[k] for k in ("pid", "start_ticks", "source_id", "comm", "status", "age_s")},
                  "domain_id": p["window"].get("domain_id"),
+                 "language": p.get("language", "unknown"),
                  "nodes": sorted(set(p["window"].get("nodes", [])) |
                                  {e.get("node") for e in p["window"]["endpoints"] if e.get("node")}),
                  "endpoints": len(p["window"]["endpoints"])}
@@ -134,17 +136,17 @@ COLUMNS = {
     "containers": [("container", "CONTAINER"), ("id", "ID"), ("service", "SERVICE"),
                    ("state", "STATE"), ("pulse_dir", "LOG PATH"), ("domains", "DOMAINS"),
                    ("processes", "PROCS"), ("cpu_percent", "CPU %"), ("memory_mib", "MEM MiB"), ("errors", "ERRORS")],
-    "processes": [("container", "CONTAINER"), ("pid", "PID"), ("domain_id", "DOMAIN"),
+    "processes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
                   ("status", "STATUS"), ("age_s", "AGE(s)"), ("nodes", "NODES"),
                   ("endpoints", "ENDPOINTS")],
-    "nodes": [("container", "CONTAINER"), ("pid", "PID"), ("domain_id", "DOMAIN"),
+    "nodes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
               ("node", "NODE"), ("publishers", "PUBS"), ("subscriptions", "SUBS"), ("status", "STATUS")],
     "topics": [("domain_id", "DOMAIN"), ("topic", "TOPIC"), ("publishers", "PUBS"),
                ("subscriptions", "SUBS"), ("pub_inter_hz", "PUB INTER Hz"),
                ("pub_intra_hz", "PUB INTRA Hz"), ("recv_inter_min_hz", "SUB INTER MIN"),
                ("recv_inter_max_hz", "SUB INTER MAX"), ("recv_intra_min_hz", "SUB INTRA MIN"),
                ("recv_intra_max_hz", "SUB INTRA MAX"), ("stale_endpoints", "STALE")],
-    "endpoints": [("container", "CONTAINER"), ("pid", "PID"), ("domain_id", "DOMAIN"),
+    "endpoints": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
                   ("node", "NODE"), ("side", "SIDE"), ("id", "ID"), ("topic", "TOPIC"),
                   ("inter_hz", "INTER Hz"), ("intra_hz", "INTRA Hz"), ("status", "STATUS")],
 }
@@ -176,10 +178,12 @@ def main(argv=None):
         client = Docker(options.socket, options.timeout)
         from .resources import ResourceSampler
         resources = ResourceSampler() if options.resources else None
+        process_cache = {}
         while True:
             started = time.monotonic()
             snapshot = collect(client, options.host_id, names=options.container,
-                               workers=options.workers, read_limit=options.read_limit, resources=resources)
+                               workers=options.workers, read_limit=options.read_limit, resources=resources,
+                               process_cache=process_cache)
             result = view(snapshot, options)
             if options.json or options.command == "snapshot":
                 print(json.dumps(result, indent=None if options.watch else 2, allow_nan=False), flush=True)

@@ -104,5 +104,20 @@ const hosts=["a","b"].map((id,i)=>({host_id:`host-${id}`,snapshot:{containers:[{
   assert(alertActions.some(action=>action.view==='warnings'&&action.warningScope.node==='/talker'));
   assert(alertActions.some(action=>action.expand==='host/host-a'&&action.warningScope.host==='host-a'),'group warnings keep a separate expansion action');
   assert(alertActions.some(action=>action.expand==='process/a/15'&&action.warningScope.source_id==='a/15'));
+  for(const [language,info] of Object.entries(PulseGraphs.languages)){
+    const typedRows=rows.map(row=>({...row,language})),typedHosts=JSON.parse(JSON.stringify(hosts));
+    for(const host of typedHosts)for(const container of host.snapshot.containers)for(const process of container.processes)process.language=language;
+    const models=[PulseGraphs.topic(typedRows,'/scan',42),PulseGraphs.node([typedRows[0]],typedRows[0]),PulseGraphs.entity(typedRows.filter(row=>row.container_id==='a'),typedRows[0],typedHosts[0].snapshot.containers[0].processes),PulseGraphs.topology(typedHosts,typedRows,new Map())];
+    for(const model of models){
+      const layout=viz.renderJSON(model.dot,{engine:model.engine||'dot'});
+      assert(layout.objects.some(object=>object.label?.includes(info.label)&&object.fillcolor===info.fill&&object.color===info.color),'process/node colors and labels reflect the detected client libraries');
+      for(const edge of layout.edges||[])assert(['#73a7ff','#c39bff','#8292ad'].includes(edge.color),'language coloring must not change transport edges');
+    }
+    const alert=viz.renderJSON(PulseGraphs.topology(typedHosts,typedRows,new Map(),false,true,{},health).dot,{engine:'osage'});
+    assert(alert.objects.some(object=>object.label?.startsWith('/talker')&&object.color==='#ed9187'&&object.fillcolor===info.fill),'warnings retain their severity outline and the language fill');
+    const collapsed=viz.renderJSON(PulseGraphs.topology(typedHosts,typedRows,new Map([['process/a/15',false]])).dot,{engine:'osage'});
+    assert(collapsed.objects.some(object=>object.label?.includes('+ PID 15')&&object.label.includes(info.label)&&object.fillcolor===info.fill),'collapsed process boxes retain their language');
+  }
+  console.log('Graph languages: py/c++/mixed colors, severity precedence and transport colors passed');
   console.log('Graphviz: grouping, compact packing, domain/transport display, expansion and map navigation passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

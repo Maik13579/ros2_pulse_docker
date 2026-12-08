@@ -35,6 +35,7 @@ def run(options):
     sequence, client = 0, None
     previous_message, logged_at = None, float("-inf")
     resources = ResourceSampler() if options.resources else None
+    process_cache = {}
     while True:
         started = time.monotonic()
         sequence += 1
@@ -43,7 +44,8 @@ def run(options):
             if client is None:
                 client = Docker(options.socket, options.timeout)
             snapshot = collect(client, options.host_id, names=options.container,
-                               workers=options.workers, read_limit=options.read_limit, resources=resources)
+                               workers=options.workers, read_limit=options.read_limit, resources=resources,
+                               process_cache=process_cache)
         except (DockerError, OSError, ValueError) as exc:
             client = None
             snapshot = {"schema_version": 1, "host_id": options.host_id,

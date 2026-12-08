@@ -5,12 +5,55 @@ interpolated into a shell. No ROS imports, writes, or container lifecycle action
 """
 
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
 import re
 import sys
 import time
+
+
+LANGUAGES = {"python", "cpp", "mixed", "unknown"}
+
+
+def process_language(pid, limit=4 * 1024 * 1024):
+    """Infer ROS client libraries from one bounded /proc read, without inspecting messages."""
+    try:
+        with Path(f"/proc/{pid}/maps").open("rb") as stream:
+            data = stream.read(limit + 1)
+    except OSError:
+        return "unknown"
+    python, cpp = False, False
+    for line in data[:limit].splitlines():
+        fields = line.split(None, 5)
+        if len(fields) != 6:
+            continue
+        name = fields[5].removesuffix(b" (deleted)").rsplit(b"/", 1)[-1]
+        python |= bool(re.fullmatch(rb"_rclpy_pybind11(?:\.[^/]+)?\.so", name))
+        cpp |= bool(re.fullmatch(rb"librclcpp(?:_lifecycle)?\.so(?:\.\d+)*", name))
+        if python and cpp:
+            return "mixed"
+    if len(data) > limit:
+        return "unknown"  # An incomplete scan cannot rule out a second client library.
+    return "python" if python else "cpp" if cpp else "unknown"
+
+
+def language_metadata(pid, info, window, status, cached):
+    nodes = set(window.get("nodes", [])) | {row.get("node") for row in window["endpoints"] if row.get("node")}
+    fingerprint = hashlib.sha256(json.dumps(sorted(nodes), separators=(",", ":")).encode()).hexdigest()
+    valid = isinstance(cached, dict) and cached.get("language") in LANGUAGES
+    same_process = valid and cached.get("start_ticks") == info["start_ticks"] and cached.get("comm") == info["comm"]
+    if status == "starting":
+        return "unknown", None
+    if status == "exited":
+        # Keep a result for the last observed window, never attach it to a new log/PID owner.
+        if valid and cached.get("ts_ns") == window["ts_ns"] and (same_process or info["start_ticks"] is None):
+            return cached["language"], cached
+        return "unknown", None
+    language = cached["language"] if same_process and cached.get("nodes_hash") == fingerprint else process_language(pid)
+    return language, {"start_ticks": info["start_ticks"], "comm": info["comm"], "nodes_hash": fingerprint,
+                      "ts_ns": window["ts_ns"], "language": language}
 
 
 def latest_window(path, limit):
@@ -53,7 +96,7 @@ def process_info(pid):
             "running": fields[0] not in ("Z", "X")}
 
 
-def read_directory(directory, limit=1024 * 1024, max_files=512):
+def read_directory(directory, limit=1024 * 1024, max_files=512, cache=None):
     root = Path(directory)
     if not root.is_absolute() or not root.is_dir():
         raise ValueError(f"Pulse directory does not exist or is not absolute: {directory}")
@@ -61,7 +104,7 @@ def read_directory(directory, limit=1024 * 1024, max_files=512):
                    if re.fullmatch(r"topic_freq\.[0-9]+\.log", p.name))
     if len(files) > max_files:
         raise ValueError(f"More than {max_files} process files; clean old logs or raise the limit")
-    processes, errors = [], []
+    processes, errors, next_cache = [], [], {}
     for path in files:
         try:
             if path.is_symlink():
@@ -85,16 +128,23 @@ def read_directory(directory, limit=1024 * 1024, max_files=512):
                 status = "stale"
             else:
                 status = "live"
-            processes.append({"pid": pid, "file": str(path), **info,
+            language, metadata = language_metadata(pid, info, window, status, (cache or {}).get(str(pid)))
+            if metadata is not None:
+                next_cache[str(pid)] = metadata
+            processes.append({"pid": pid, "file": str(path), **info, "language": language,
                               "status": status, "age_s": round(age, 3), "window": window})
         except (OSError, ValueError, KeyError, TypeError) as exc:
             errors.append({"file": str(path), "error": str(exc)})
-    return {"processes": processes, "errors": errors}
+    result = {"processes": processes, "errors": errors}
+    if cache is not None:
+        result["process_cache"] = next_cache
+    return result
 
 
 def main():
     try:
-        result = read_directory(sys.argv[1], int(sys.argv[2]))
+        cache = json.loads(sys.argv[3]) if len(sys.argv) > 3 else None
+        result = read_directory(sys.argv[1], int(sys.argv[2]), cache=cache)
     except (OSError, ValueError, IndexError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

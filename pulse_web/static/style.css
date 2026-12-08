@@ -40,6 +40,8 @@ body{display:flex;flex-direction:column}.topbar{height:auto;min-height:64px;flex
 
 #scope-filters:empty{display:none}
 
+.language-badge{font-size:10px;padding:2px 6px;white-space:nowrap;vertical-align:middle}.language-badge.lang-python{color:#73a7ff;background:#193a57;border-color:#41698d}.language-badge.lang-cpp{color:#70cbaa;background:#174238;border-color:#3c7864}.language-badge.lang-mixed{color:#c39bff;background:#3b2b53;border-color:#715496}.language-badge.lang-unknown{color:var(--muted);background:transparent;border-color:var(--border)}.tree-link .language-badge,.tree-host summary button .language-badge{margin-left:6px}.language-legend{display:flex;gap:6px;align-items:center;margin-left:auto}
+
 #expected-actions{display:none;margin-left:auto;align-items:center;gap:10px;font-size:12px;min-width:0}
 .expected-view #expected-actions{display:flex}
 .expected-view .metrics,.expected-view #scope-filters{display:none}

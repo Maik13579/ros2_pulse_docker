@@ -117,7 +117,7 @@ function renderTree() {
   $("#open-topology").classList.toggle("selected",currentView==="topology");
   $("#open-expected-rates").classList.toggle("selected",currentView==="expected-rates");
   const signature=$("#domain").value+"|"+issuesOnly()+"|"+JSON.stringify([...issueIndex.nodes])+"|"+JSON.stringify(treeHosts.map(h=>[h.host_id,h.online,h.snapshot.collection_error,
-    h.snapshot.containers.map(c=>[c.id,c.errors.length,c.processes.map(p=>[p.source_id,p.status,p.window.nodes,p.window.endpoints.map(e=>e.node)])])]));
+    h.snapshot.containers.map(c=>[c.id,c.errors.length,c.processes.map(p=>[p.source_id,p.status,p.language,p.window.nodes,p.window.endpoints.map(e=>e.node)])])]));
   if(signature===treeSignature)return;
   treeSignature=signature;
   const root = element("div");
@@ -139,10 +139,11 @@ function renderTree() {
       for (const p of c.processes) {
         if(issuesOnly()&&!issueIndex.processes.has(p.source_id))continue;
         const processLink=element("button",`PID ${p.pid}${$("#domain").value?"":" · D"+domainLabel(p.window.domain_id)}`);processLink.addEventListener("click",event=>{event.preventDefault();navigate({view:"processmap",host:host.host_id,source_id:p.source_id,container_id:c.id});});
+        if(PulseGraphs.languages[p.language])processLink.append(languageBadge(p.language));
         const pd=branch(p.source_id,processLink);
         const nodes=element("div",undefined,"tree-children");
         const names=new Set([...(p.window.nodes||[]), ...p.window.endpoints.map(e=>e.node).filter(Boolean)]);
-        for(const name of names){if(issuesOnly()&&!issueIndex.nodes.has(nodeKey(p.source_id,name)))continue;const link=element("button",name,"tree-node tree-link");link.addEventListener("click",()=>navigate({view:"nodegraph",host:host.host_id,source_id:p.source_id,node:name}));nodes.append(link);}
+        for(const name of names){if(issuesOnly()&&!issueIndex.nodes.has(nodeKey(p.source_id,name)))continue;const link=element("button",name,"tree-node tree-link");if(PulseGraphs.languages[p.language])link.append(languageBadge(p.language));link.addEventListener("click",()=>navigate({view:"nodegraph",host:host.host_id,source_id:p.source_id,node:name}));nodes.append(link);}
         pd.append(nodes); procs.append(pd);
       }
       if(c.errors.length) procs.append(element("div",`${c.errors.length} read error(s)`,"tree-node"));
@@ -175,6 +176,8 @@ function makeTable(headers, rows, rowFunction) {
 }
 const cell=(text,cls)=>element("td",text,cls);
 const pill=(text,cls="")=>element("span",text,`pill ${cls}`);
+function languageBadge(language){const info=PulseGraphs.languages[language],badge=pill(info?.label||'?','language-badge lang-'+(info?language:'unknown'));badge.title=info?'ROS client libraries detected in the owning process':'Process language unavailable';return badge;}
+function languageCell(language){const value=cell();value.append(languageBadge(language));return value;}
 function listCell(values,key,label="nodes",collapseSingle=false){
   const result=cell(undefined,"wrap-cell topic-name"),items=values.filter(Boolean);result.dataset.sortValue=items.join(", ");
   if(!items.length||(items.length===1&&!collapseSingle)){result.textContent=items[0]||"—";return result;}
@@ -209,12 +212,12 @@ function renderTopics(rows) {
 function renderEndpoints(rows) {
   if(issuesOnly())rows=rows.filter(row=>issueIndex.endpoints.has(endpointKey(row)));
   const subject=currentView==="pubs"?"PUBLISHER":currentView==="subs"?"SUBSCRIBER":"NODE";
-  return makeTable([subject,"SIDE / ID","TOPIC","HOST / CONTAINER","PID","DOMAIN","INTER Hz","INTRA Hz","STATUS"],rows,r=>{
+  return makeTable([subject,"SIDE / ID","TOPIC","HOST / CONTAINER","PID","LANGUAGE","DOMAIN","INTER Hz","INTRA Hz","STATUS"],rows,r=>{
     const tr=element("tr"),side=cell(),status=cell(),level=issueIndex.endpoints.get(endpointKey(r));side.append(pill(`${r.side} #${r.id}`,r.side));status.append(level?issuePill(level):pill(r.status.toUpperCase(),r.status==="live"?"":"stale"));
     const source=cell();source.append(element("div",r.host),element("div",r.container,"muted"));
     const nodeCell=cell(undefined,"topic-name"),nodeLink=element("button",r.node||"Unknown owner","inline-link");nodeLink.disabled=!r.node;nodeLink.addEventListener("click",()=>navigate({view:"nodegraph",host:r.host,source_id:r.source_id,node:r.node}));nodeCell.append(nodeLink);
     const topicCell=cell(undefined,"topic-name"),topicLink=element("button",r.topic,"inline-link");topicLink.addEventListener("click",()=>navigate({view:"graph",topic:r.topic,domain_id:r.domain_id,scope:r.domain_id===null?r.source_id:null}));topicCell.append(topicLink);
-    tr.append(nodeCell,side,topicCell,source,cell(String(r.pid),"numeric"),cell(domainLabel(r.domain_id),"numeric"),cell(hz(r.inter_hz),"numeric"),cell(hz(r.intra_hz),"numeric"),status);return tr;
+    tr.append(nodeCell,side,topicCell,source,cell(String(r.pid),"numeric"),languageCell(r.language),cell(domainLabel(r.domain_id),"numeric"),cell(hz(r.inter_hz),"numeric"),cell(hz(r.intra_hz),"numeric"),status);return tr;
   });
 }
 function selectedProcesses(){
@@ -266,22 +269,22 @@ function renderContainers(){
       cell(c.resources?hz(c.resources.memory_bytes/1048576):"—","numeric"),status,action);return row;
   });
 }
-function renderProcesses(){return makeTable(["PID","HOST","CONTAINER","DOMAIN","NODES","ENDPOINTS","STATUS"],selectedProcesses(),({host,container,process:p,names})=>{
+function renderProcesses(){return makeTable(["PID","LANGUAGE","HOST","CONTAINER","DOMAIN","NODES","ENDPOINTS","STATUS"],selectedProcesses(),({host,container,process:p,names})=>{
   const row=element("tr",undefined,"topic-row"),status=cell(),level=issueIndex.processes.get(p.source_id);row.addEventListener("click",()=>navigate({view:"nodes",filters:{host:host.host_id,container_id:container.id,source_id:p.source_id}}));status.append(level?issuePill(level):pill(p.status.toUpperCase(),p.status==="live"?"":"stale"));
   const endpoints=listCell(p.window.endpoints.map(endpoint=>`${endpoint.side==='recv'?'Sub':'Pub'} #${endpoint.id} · ${endpoint.node||'Unknown owner'} · ${endpoint.topic}`),`process/${p.source_id}/endpoints`,"endpoints",true);endpoints.classList.add("numeric");endpoints.dataset.sortValue=String(p.window.endpoints.length);
-  row.append(cell(String(p.pid),"numeric"),cell(host.host_id),cell(container.name),cell(domainLabel(p.window.domain_id),"numeric"),listCell(names,`process/${p.source_id}/nodes`),endpoints,status);return row;
+  row.append(cell(String(p.pid),"numeric"),languageCell(p.language),cell(host.host_id),cell(container.name),cell(domainLabel(p.window.domain_id),"numeric"),listCell(names,`process/${p.source_id}/nodes`),endpoints,status);return row;
 });}
 function nodeItems(rows){
   const groups=new Map();
-  for(const {host,container,process:p,names} of selectedProcesses())for(const name of names){const key=JSON.stringify([p.source_id,name]);groups.set(key,{host:host.host_id,container:container.name,pid:p.pid,node:name,source_id:p.source_id,domain_id:p.window.domain_id,status:p.status,pubs:0,subs:0});}
+  for(const {host,container,process:p,names} of selectedProcesses())for(const name of names){const key=JSON.stringify([p.source_id,name]);groups.set(key,{host:host.host_id,container:container.name,pid:p.pid,node:name,source_id:p.source_id,domain_id:p.window.domain_id,language:p.language,status:p.status,pubs:0,subs:0});}
   for(const r of rows){const key=JSON.stringify([r.source_id,r.node]);if(!groups.has(key))groups.set(key,{...r,pubs:0,subs:0});groups.get(key)[r.side==="pub"?"pubs":"subs"]++;}
   return [...groups.values()].filter(row=>!issuesOnly()||issueIndex.nodes.has(nodeKey(row.source_id,row.node)));
 }
 function renderNodes(rows){
-  return makeTable(["NODE","HOST","CONTAINER","PID","DOMAIN","PUBS","SUBS","STATUS"],nodeItems(rows),r=>{
+  return makeTable(["NODE","LANGUAGE","HOST","CONTAINER","PID","DOMAIN","PUBS","SUBS","STATUS"],nodeItems(rows),r=>{
     const row=element("tr",undefined,"topic-row"),status=cell(),level=issueIndex.nodes.get(nodeKey(r.source_id,r.node));status.append(level?issuePill(level):pill(r.status.toUpperCase(),r.status==="live"?"":"stale"));
     row.addEventListener("click",()=>navigate({view:"nodegraph",source_id:r.source_id,node:r.node}));
-    row.append(cell(r.node||"Unknown owner","topic-name"),cell(r.host),cell(r.container),cell(String(r.pid),"numeric"),cell(domainLabel(r.domain_id),"numeric"),cell(String(r.pubs),"numeric"),cell(String(r.subs),"numeric"),status);return row;
+    row.append(cell(r.node||"Unknown owner","topic-name"),languageCell(r.language),cell(r.host),cell(r.container),cell(String(r.pid),"numeric"),cell(domainLabel(r.domain_id),"numeric"),cell(String(r.pubs),"numeric"),cell(String(r.subs),"numeric"),status);return row;
   });
 }
 function renderWarnings(){
@@ -332,9 +335,9 @@ function renderNodeGraph(rows){
   const choices=new Map();
   for(const host of state.hosts)for(const container of host.snapshot.containers)for(const p of container.processes){
     const names=new Set([...(p.window.nodes||[]),...p.window.endpoints.map(row=>row.node).filter(Boolean)]);
-    for(const node of names){const identity={host:host.host_id,container:container.name,container_id:container.id,pid:p.pid,node,source_id:p.source_id,domain_id:p.window.domain_id};choices.set(JSON.stringify([p.source_id,node]),identity);}
+    for(const node of names){const identity={host:host.host_id,container:container.name,container_id:container.id,pid:p.pid,node,source_id:p.source_id,domain_id:p.window.domain_id,language:p.language};choices.set(JSON.stringify([p.source_id,node]),identity);}
   }
-  for(const row of rows.filter(r=>r.node))choices.set(JSON.stringify([row.source_id,row.node]),row);
+  for(const row of rows.filter(r=>r.node)){const key=JSON.stringify([row.source_id,row.node]),previous=choices.get(key);choices.set(key,{...previous,...row,language:row.language||previous?.language});}
   const chosen=choices.get(nodeChoice);if(!chosen)return empty("Node unavailable","");
   $("#map-domain").textContent="Domain "+domainLabel(chosen.domain_id);$("#map-domain").style.display=$("#domain").value===domainLabel(chosen.domain_id)?"none":"inline-flex";
   const selected=rows.filter(r=>r.source_id===chosen.source_id&&r.node===chosen.node);
@@ -399,6 +402,7 @@ function renderViz(model,key,heading) {
   controls.append(grouping);
   const fit=element("button","Fit","subtle"),plus=element("button","+","subtle"),minus=element("button","−","subtle");
   plus.setAttribute("aria-label","Zoom in");minus.setAttribute("aria-label","Zoom out");controls.append(fit,plus,minus);
+  const languages=element('div',undefined,'language-legend');for(const language of Object.keys(PulseGraphs.languages))languages.append(languageBadge(language));heading.append(languages);
   viewport.append(element("div","Laying out…","map-empty"));section.append(heading,controls,viewport);vizCache.set(slot,{signature,key,element:section});
   const packet={id:++layoutSequence,dot,engine:model.engine||"dot",complete:false,done:data=>{
     if(data.error){viewport.replaceChildren(element("div",data.error,"map-empty"));return;}
