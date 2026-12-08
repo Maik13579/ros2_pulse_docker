@@ -3,8 +3,9 @@ import json
 import unittest
 
 from pulse_docker.cli import parser, view
-from pulse_docker.collect import collect, endpoints, topic_summary
+from pulse_docker.collect import collect, endpoints, environment_domain_id, topic_summary
 from pulse_docker.docker import DockerError
+from pulse_web.store import SnapshotStore
 
 
 class FakeDocker:
@@ -36,13 +37,87 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual([r["pid"] for r in rows], [7, 7])
         self.assertNotEqual(rows[0]["source_id"], rows[1]["source_id"])
 
-    def test_domain_comes_only_from_json(self):
+    def test_reported_domain_takes_priority_over_environment(self):
         self.assertEqual([r["domain_id"] for r in endpoints(self.snapshot)], [42, 43])
         unknown = deepcopy(self.snapshot)
         for c in unknown["containers"]:
             del c["processes"][0]["window"]["domain_id"]
         self.assertTrue(all(r["domain_id"] is None for r in endpoints(unknown)))
         self.assertEqual(len(topic_summary(endpoints(unknown))), 2)
+
+    def test_environment_fallback_reunites_publishers_and_subscribers(self):
+        class MissingDomainDocker(FakeDocker):
+            def __init__(self, explicit_null):
+                self.explicit_null = explicit_null
+                self.exec_calls = 0
+
+            def inspect(self, cid):
+                detail = super().inspect(cid)
+                detail["Config"]["Env"] = ["ROS_DOMAIN_ID=42"]
+                return detail
+
+            def exec(self, cid, command):
+                self.exec_calls += 1
+                result = json.loads(super().exec(cid, command))
+                window = result["processes"][0]["window"]
+                if cid == "bbb":
+                    window.pop("domain_id")
+                    if self.explicit_null:
+                        window["domain_id"] = None
+                    window["nodes"] = ["/listener"]
+                    window["endpoints"][0].update(side="recv", node="/listener")
+                return json.dumps(result)
+
+        for explicit_null in (False, True):
+            with self.subTest(explicit_null=explicit_null):
+                client = MissingDomainDocker(explicit_null)
+                data = collect(client, "host-a")
+                windows = [c["processes"][0]["window"] for c in data["containers"]]
+                self.assertEqual([w["domain_id"] for w in windows], [42, 42])
+                self.assertNotIn("domain_id_source", windows[0])
+                self.assertEqual(windows[1]["domain_id_source"], "environment")
+                self.assertEqual(client.exec_calls, 2, "fallback adds no Docker exec calls")
+                self.assertEqual(len(endpoints(data, domain=42)), 2)
+                data.update(agent_session="fallback-test", sequence=1, interval_s=5)
+                store = SnapshotStore(clock=lambda: 0)
+                store.put(data)
+                topics = store.state()["topics"]
+                self.assertEqual(len(topics), 1)
+                self.assertEqual((topics[0]["domain_id"], topics[0]["publishers"], topics[0]["subscriptions"]), (42, 1, 1))
+
+    def test_environment_fallback_does_not_replace_reported_zero(self):
+        class DefaultDomainDocker(FakeDocker):
+            def exec(self, cid, command):
+                result = json.loads(super().exec(cid, command))
+                result["processes"][0]["window"]["domain_id"] = 0
+                return json.dumps(result)
+        self.assertEqual([r["domain_id"] for r in endpoints(collect(DefaultDomainDocker(), "host"))], [0, 0])
+
+    def test_unknown_domains_stay_separate_without_a_valid_environment_fallback(self):
+        class UnknownDomainDocker(FakeDocker):
+            def inspect(self, cid):
+                detail = super().inspect(cid)
+                detail["Config"]["Env"] = [] if cid == "aaa" else ["ROS_DOMAIN_ID=invalid"]
+                return detail
+
+            def exec(self, cid, command):
+                result = json.loads(super().exec(cid, command))
+                result["processes"][0]["window"].pop("domain_id")
+                return json.dumps(result)
+
+        rows = endpoints(collect(UnknownDomainDocker(), "host"))
+        self.assertEqual([r["domain_id"] for r in rows], [None, None])
+        self.assertEqual(len(topic_summary(rows)), 2)
+
+    def test_environment_domain_parsing_does_not_guess_missing_or_invalid_values(self):
+        for raw, expected in (("0", 0), ("42", 42), (" 42 \n", 42), ("+42", 42),
+                              ("010", 8), ("0x10", 16), ("", None), (" ", None),
+                              ("-1", None), ("42junk", None), ("0o10", None),
+                              ("08", None), ("1_000", None), (str(2**64 - 1), None)):
+            with self.subTest(raw=raw):
+                self.assertEqual(environment_domain_id(["OTHER=value", "ROS_DOMAIN_ID=" + raw]), expected)
+        self.assertIsNone(environment_domain_id(None))
+        self.assertIsNone(environment_domain_id(["OTHER=value"]))
 
     def test_topic_names_in_different_domains_never_merge(self):
         summaries = topic_summary(endpoints(self.snapshot))

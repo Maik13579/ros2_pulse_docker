@@ -5,9 +5,28 @@ import fnmatch
 import json
 import math
 from pathlib import Path
+import re
 import time
 
 from .docker import DockerError
+
+
+def environment_domain_id(environment):
+    """Read an explicitly configured domain, following rcl's base-0 integer syntax."""
+    raw = next((entry.partition("=")[2] for entry in environment or []
+                if entry.startswith("ROS_DOMAIN_ID=")), None)
+    if raw is None:
+        return None
+    raw = raw.strip(" \t\r\n\v\f")
+    if not re.fullmatch(r"\+?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)", raw):
+        return None
+    unsigned = raw.removeprefix("+")
+    base = 16 if unsigned.lower().startswith("0x") else 8 if unsigned.startswith("0") else 10
+    try:
+        value = int(unsigned, base)
+    except ValueError:
+        return None
+    return value if value < 2**64 - 1 else None
 
 
 def process_resources(process, previous, metadata):
@@ -55,7 +74,8 @@ def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
         fallback = {"id": candidate["Id"], "name": candidate["Names"][0].lstrip("/"),
                     "processes": [], "errors": []}
         try:
-            container = container_metadata(client.inspect(candidate["Id"]))
+            detail = client.inspect(candidate["Id"])
+            container = container_metadata(detail)
             path = container["pulse_dir"]
             if not isinstance(path, str) or not path.startswith("/"):
                 raise DockerError("pulse_docker label must contain an absolute directory path")
@@ -70,7 +90,12 @@ def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
                     ["python3", "-c", reader, path, str(read_limit),
                      json.dumps(reader_cache, separators=(",", ":"))]))
                 metadata = result.pop("process_cache", {})
+                fallback_domain = environment_domain_id(detail["Config"].get("Env"))
                 for process in result["processes"]:
+                    window = process["window"]
+                    if window.get("domain_id") is None and fallback_domain is not None:
+                        window["domain_id"] = fallback_domain
+                        window["domain_id_source"] = "environment"
                     pid = str(process["pid"])
                     process_resources(process, previous.get(pid, {}), metadata.get(pid))
                 process_cache[cache_key] = metadata
