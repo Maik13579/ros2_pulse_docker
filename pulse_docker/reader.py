@@ -89,11 +89,16 @@ def process_info(pid):
     text = Path(f"/proc/{pid}/stat").read_text()
     fields = text.rpartition(")")[2].split()
     ticks = int(fields[19])  # Field 22, after the parenthesized comm (field 2).
+    clock_ticks = os.sysconf("SC_CLK_TCK")
     uptime = float(Path("/proc/uptime").read_text().split()[0])
-    age = max(0, uptime - ticks / os.sysconf("SC_CLK_TCK"))
+    age = max(0, uptime - ticks / clock_ticks)
     return {"start_ticks": ticks, "process_age_s": age,
             "comm": text.partition("(")[2].rpartition(")")[0],
-            "running": fields[0] not in ("Z", "X")}
+            "running": fields[0] not in ("Z", "X", "x"),
+            "resources": {"state": fields[0], "threads": int(fields[17]),
+                          "memory_bytes": max(0, int(fields[21])) * os.sysconf("SC_PAGE_SIZE"),
+                          "cpu_seconds": (int(fields[11]) + int(fields[12])) / clock_ticks,
+                          "sampled_at_s": time.monotonic(), "cpu_percent": None}}
 
 
 def read_directory(directory, limit=1024 * 1024, max_files=512, cache=None):
@@ -129,6 +134,8 @@ def read_directory(directory, limit=1024 * 1024, max_files=512, cache=None):
             else:
                 status = "live"
             language, metadata = language_metadata(pid, info, window, status, (cache or {}).get(str(pid)))
+            if status == "starting":
+                info.pop("resources", None)  # The log belongs to an older PID owner.
             if metadata is not None:
                 next_cache[str(pid)] = metadata
             processes.append({"pid": pid, "file": str(path), **info, "language": language,

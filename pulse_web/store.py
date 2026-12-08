@@ -47,6 +47,22 @@ def validate(snapshot):
                 raise ValueError("Invalid process status")
             if process.get("language", "unknown") not in ("python", "cpp", "mixed", "unknown"):
                 raise ValueError("Invalid process language")
+            uptime = process.get("process_age_s")
+            if uptime is not None and (isinstance(uptime, bool) or not isinstance(uptime, (int, float)) or not math.isfinite(uptime) or uptime < 0):
+                raise ValueError("Invalid process uptime")
+            resources = process.get("resources")
+            if resources is not None:
+                if not isinstance(resources, dict):
+                    raise ValueError("Invalid process resources")
+                cpu = resources.get("cpu_percent")
+                if cpu is not None and (isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu < 0):
+                    raise ValueError("Invalid process CPU usage")
+                for field in ("memory_bytes", "threads"):
+                    if type(resources.get(field)) is not int or resources[field] < 0:
+                        raise ValueError(f"Invalid process {field}")
+                state = resources.get("state")
+                if not isinstance(state, str) or len(state) != 1 or not state.isascii() or not state.isalpha():
+                    raise ValueError("Invalid OS process state")
             age = process.get("age_s")
             if not isinstance(age, (int, float)) or not math.isfinite(age) or age < 0:
                 raise ValueError("Invalid source age")
@@ -183,6 +199,8 @@ class SnapshotStore:
             for container in snapshot["containers"]:
                 for process in container["processes"]:
                     process["age_s"] += elapsed
+                    if online and process.get("running", process["status"] != "exited") and process.get("process_age_s") is not None:
+                        process["process_age_s"] += elapsed
                     if process["status"] == "live" and (
                             not online or process["age_s"] > 2 * process["window"]["window_s"] + 1):
                         process["status"] = "stale"

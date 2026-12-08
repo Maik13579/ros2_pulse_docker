@@ -118,6 +118,11 @@ def view(snapshot, options):
                  **{k: p[k] for k in ("pid", "start_ticks", "source_id", "comm", "status", "age_s")},
                  "domain_id": p["window"].get("domain_id"),
                  "language": p.get("language", "unknown"),
+                 "cpu_percent": (p.get("resources") or {}).get("cpu_percent"),
+                 "memory_mib": p["resources"]["memory_bytes"] / 1048576 if p.get("resources") else None,
+                 "threads": (p.get("resources") or {}).get("threads"),
+                 "process_state": (p.get("resources") or {}).get("state"),
+                 "uptime_s": p.get("process_age_s"),
                  "nodes": sorted(set(p["window"].get("nodes", [])) |
                                  {e.get("node") for e in p["window"]["endpoints"] if e.get("node")}),
                  "endpoints": len(p["window"]["endpoints"])}
@@ -137,6 +142,8 @@ COLUMNS = {
                    ("state", "STATE"), ("pulse_dir", "LOG PATH"), ("domains", "DOMAINS"),
                    ("processes", "PROCS"), ("cpu_percent", "CPU %"), ("memory_mib", "MEM MiB"), ("errors", "ERRORS")],
     "processes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
+                  ("cpu_percent", "CPU %"), ("memory_mib", "RAM MiB"), ("threads", "THREADS"),
+                  ("process_state", "STATE"), ("uptime_s", "UPTIME(s)"),
                   ("status", "STATUS"), ("age_s", "AGE(s)"), ("nodes", "NODES"),
                   ("endpoints", "ENDPOINTS")],
     "nodes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),

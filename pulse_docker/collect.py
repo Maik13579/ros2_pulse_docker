@@ -10,6 +10,23 @@ import time
 from .docker import DockerError
 
 
+def process_resources(process, previous, metadata):
+    """Use independently sampled process counters; 100% CPU equals one core."""
+    resources = process.get("resources")
+    if resources is None:
+        return
+    total = resources.pop("cpu_seconds", None)
+    sampled = resources.pop("sampled_at_s", None)
+    resources["cpu_percent"] = None
+    if total is None or sampled is None:
+        return
+    before = previous.get("_cpu") if previous.get("start_ticks") == process["start_ticks"] else None
+    if before and sampled > before[1] and total >= before[0]:
+        resources["cpu_percent"] = 100 * (total - before[0]) / (sampled - before[1])
+    if metadata is not None:
+        metadata["_cpu"] = [total, sampled]
+
+
 def container_metadata(detail):
     config = detail["Config"]
     labels = config.get("Labels") or {}
@@ -45,10 +62,18 @@ def collect(client, host_id, *, names=(), workers=4, read_limit=1024 * 1024,
             if not metadata_only:
                 # One short-lived reader for ALL process files in this container.
                 cache_key = (host_id, container["id"], container["started_at"])
+                previous = process_cache.get(cache_key, {})
+                # CPU baselines stay in the agent, keeping the reader's argv bounded.
+                reader_cache = {pid: {k: v for k, v in entry.items() if k != "_cpu"}
+                                for pid, entry in previous.items()}
                 result = json.loads(client.exec(container["id"],
                     ["python3", "-c", reader, path, str(read_limit),
-                     json.dumps(process_cache.get(cache_key, {}), separators=(",", ":"))]))
-                process_cache[cache_key] = result.pop("process_cache", {})
+                     json.dumps(reader_cache, separators=(",", ":"))]))
+                metadata = result.pop("process_cache", {})
+                for process in result["processes"]:
+                    pid = str(process["pid"])
+                    process_resources(process, previous.get(pid, {}), metadata.get(pid))
+                process_cache[cache_key] = metadata
                 container.update(result)
             if resources is not None:
                 try:

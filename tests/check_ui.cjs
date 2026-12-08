@@ -316,6 +316,40 @@ context.beforeLanguageRegression=beforeLanguageRegression;
 vm.runInContext('state=beforeLanguageRegression;currentView="topics";render()',context);
 console.log('Language UI: process/node lists, tree refresh and graph colors passed');
 
+
+const beforeProcessMetricRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context)));
+vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].language="python";state.hosts[0].snapshot.containers[0].processes[0].status="stale";state.hosts[0].snapshot.containers[0].processes[0].process_age_s=7980;state.hosts[0].snapshot.containers[0].processes[0].resources={cpu_percent:125.3,memory_bytes:134217728,threads:12,state:"S"};state.hosts[0].snapshot.containers[1].processes[0].resources={cpu_percent:32,memory_bytes:67108864,threads:4,state:"R"};document.querySelector("#domain").value="";navigate({view:"processes"})',context);
+let metricTable=ids['#content'].firstChild,metricHeaders=metricTable.children[0].firstChild.children.map(header=>header.textContent);
+assert.equal(metricHeaders.length,9,'the compact layout adds only one column while showing five process metrics');
+assert(!metricHeaders.includes('LANGUAGE')&&!metricHeaders.includes('HOST')&&!metricHeaders.includes('CONTAINER'));
+let metricRow=find(metricTable,e=>e.className==='process-location'&&e.textContent.includes('pubs')).parentNode;
+assert(find(metricRow.children[0],e=>e.classList.contains('lang-python')),'language is next to the PID');
+assert(metricRow.children[0].textContent.includes('STALE'),'Pulse freshness stays visible beside the process identity');
+assert.equal(metricRow.children[metricHeaders.indexOf('CPU %')].textContent,'125.30');
+assert.equal(metricRow.children[metricHeaders.indexOf('RAM MiB')].textContent,'128.00');
+assert.equal(metricRow.children[metricHeaders.indexOf('THREADS')].textContent,'12');
+assert(metricRow.children[metricHeaders.indexOf('STATE')].textContent.includes('Sleeping'));
+assert(metricRow.children[metricHeaders.indexOf('STATE')].textContent.includes('2h 13m'),'OS state and uptime share one column');
+assert.equal(vm.runInContext('formatUptime(90061)',context),'1d 1h');
+assert.equal(vm.runInContext('formatUptime(null)',context),'—');
+find(metricTable,e=>e.tagName==='th'&&e.textContent==='CPU %').listeners.click[0]();
+assert(ids['#content'].firstChild.children[1].firstChild.children[1].textContent.includes('pubs'),'process CPU sorting is numeric');
+vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].resources.cpu_percent=null;render()',context);
+metricTable=ids['#content'].firstChild;
+assert(metricTable.children[1].firstChild.children[1].textContent.includes('subs'),'unknown first CPU samples sort after measured values');
+metricRow=find(metricTable,e=>e.className==='process-location'&&e.textContent.includes('pubs')).parentNode;
+assert.equal(metricRow.children[metricHeaders.indexOf('CPU %')].textContent,'—');
+assert.equal(metricRow.children[metricHeaders.indexOf('RAM MiB')].textContent,'128.00','a first CPU sample does not hide known RAM');
+vm.runInContext('state.hosts[0].online=false;render()',context);
+metricRow=find(ids['#content'],e=>e.className==='process-location'&&e.textContent.includes('pubs')).parentNode;
+for(const name of ['CPU %','RAM MiB','THREADS'])assert.equal(metricRow.children[metricHeaders.indexOf(name)].textContent,'—','offline hosts do not advertise old metrics as live');
+assert.equal(find(metricRow,e=>e.className==='muted process-uptime').textContent,'—');
+vm.runInContext('state.hosts[0].online=true;state.hosts[0].snapshot.containers[0].processes[0].resources.state="Z";render()',context);
+assert(ids['#content'].textContent.includes('Zombie'),'zombie state is distinct from Pulse freshness');
+context.beforeProcessMetricRegression=beforeProcessMetricRegression;
+vm.runInContext('state=beforeProcessMetricRegression;currentView="topics";render()',context);
+console.log('Process metrics UI: compact columns, CPU sorting, freshness, uptime and offline handling passed');
+
 (async()=>{
   context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};
   vm.runInContext('state.expected_rates=expectedConfig;state.warnings=[];document.querySelector("#domain").value="";document.querySelector("#issues-only").checked=false;navigate({view:"expected-rates"})',context);

@@ -269,11 +269,30 @@ function renderContainers(){
       cell(c.resources?hz(c.resources.memory_bytes/1048576):"—","numeric"),status,action);return row;
   });
 }
-function renderProcesses(){return makeTable(["PID","LANGUAGE","HOST","CONTAINER","DOMAIN","NODES","ENDPOINTS","STATUS"],selectedProcesses(),({host,container,process:p,names})=>{
-  const row=element("tr",undefined,"topic-row"),status=cell(),level=issueIndex.processes.get(p.source_id);row.addEventListener("click",()=>navigate({view:"nodes",filters:{host:host.host_id,container_id:container.id,source_id:p.source_id}}));status.append(level?issuePill(level):pill(p.status.toUpperCase(),p.status==="live"?"":"stale"));
-  const endpoints=listCell(p.window.endpoints.map(endpoint=>`${endpoint.side==='recv'?'Sub':'Pub'} #${endpoint.id} · ${endpoint.node||'Unknown owner'} · ${endpoint.topic}`),`process/${p.source_id}/endpoints`,"endpoints",true);endpoints.classList.add("numeric");endpoints.dataset.sortValue=String(p.window.endpoints.length);
-  row.append(cell(String(p.pid),"numeric"),languageCell(p.language),cell(host.host_id),cell(container.name),cell(domainLabel(p.window.domain_id),"numeric"),listCell(names,`process/${p.source_id}/nodes`),endpoints,status);return row;
-});}
+function formatUptime(seconds){
+  if(!Number.isFinite(seconds)||seconds<0)return '—';
+  const value=Math.floor(seconds),days=Math.floor(value/86400),hours=Math.floor(value/3600)%24,minutes=Math.floor(value/60)%60;
+  return days?`${days}d ${hours}h`:hours?`${hours}h ${minutes}m`:minutes?`${minutes}m ${value%60}s`:`${value}s`;
+}
+const processStates={R:'Running',S:'Sleeping',D:'I/O wait',T:'Stopped',t:'Tracing',Z:'Zombie',X:'Dead',x:'Dead',K:'Wakekill',W:'Paging',P:'Parked',I:'Idle'};
+function renderProcesses(){
+  const table=makeTable(["PID","LOCATION","DOMAIN","CPU %","RAM MiB","THREADS","STATE","NODES","ENDPOINTS"],selectedProcesses(),({host,container,process:p,names})=>{
+    const row=element('tr',undefined,'topic-row'),pid=cell(undefined,'numeric process-identity'),identity=element('div',undefined,'process-pid'),freshness=element('div',undefined,'process-freshness');
+    const resources=host.online?p.resources:null,level=issueIndex.processes.get(p.source_id);
+    identity.append(element('strong',String(p.pid)),languageBadge(p.language));
+    freshness.append(pill(p.status.toUpperCase(),p.status==='live'?'':'stale'));if(level)freshness.append(issuePill(level));
+    pid.dataset.sortValue=String(p.pid);pid.append(identity,freshness);
+    const location=cell(undefined,'process-location');location.append(element('div',host.host_id),element('div',container.name,'muted'));location.dataset.sortValue=host.host_id+'/'+container.name;
+    const cpu=cell(hz(resources?.cpu_percent),'numeric'),memory=cell(hz(Number.isFinite(resources?.memory_bytes)?resources.memory_bytes/1048576:null),'numeric'),threads=cell(Number.isInteger(resources?.threads)?String(resources.threads):'—','numeric');
+    cpu.title='Process CPU usage; 100% equals one CPU core';memory.title='Resident memory (RSS), including shared pages';
+    const os=resources?.state,state=cell(undefined,'process-state'),uptime=element('div',formatUptime(host.online?p.process_age_s:null),'muted process-uptime');
+    state.append(pill(os?(processStates[os]||os):p.status==='exited'?'Exited':'—','os-state'),uptime);state.title=os?'Main thread state: '+os+'; worker threads may still be running':'OS state unavailable';uptime.title='Process uptime';
+    const endpoints=listCell(p.window.endpoints.map(endpoint=>`${endpoint.side==='recv'?'Sub':'Pub'} #${endpoint.id} · ${endpoint.node||'Unknown owner'} · ${endpoint.topic}`),`process/${p.source_id}/endpoints`,'endpoints',true);endpoints.classList.add('numeric');endpoints.dataset.sortValue=String(p.window.endpoints.length);
+    row.addEventListener('click',()=>navigate({view:'nodes',filters:{host:host.host_id,container_id:container.id,source_id:p.source_id}}));
+    row.append(pid,location,cell(domainLabel(p.window.domain_id),'numeric'),cpu,memory,threads,state,listCell(names,`process/${p.source_id}/nodes`),endpoints);return row;
+  });
+  table.className='processes-table';return table;
+}
 function nodeItems(rows){
   const groups=new Map();
   for(const {host,container,process:p,names} of selectedProcesses())for(const name of names){const key=JSON.stringify([p.source_id,name]);groups.set(key,{host:host.host_id,container:container.name,pid:p.pid,node:name,source_id:p.source_id,domain_id:p.window.domain_id,language:p.language,status:p.status,pubs:0,subs:0});}
