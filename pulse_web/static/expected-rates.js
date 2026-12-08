@@ -52,7 +52,7 @@ const ExpectedRates=(()=>{
   }
   function issues(topic,node,side){
     const domain=$('#domain').value;
-    return (state.warnings||[]).filter(issue=>!issue.ignored&&topicVisible(issue)&&issue.topic===topic&&(!domain||domainLabel(issue.domain_id)===domain)&&
+    return shownIssues().filter(issue=>!issue.ignored&&topicVisible(issue)&&issue.topic===topic&&(!domain||domainLabel(issue.domain_id)===domain)&&
       (!node||(issue.node===node&&issue.side===side))&&(!ignoreStale()||issue.kind!=='source_stale'));
   }
   function issueLines(topic){

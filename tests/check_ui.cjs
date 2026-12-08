@@ -18,7 +18,7 @@ class Element {
   closest(tag){return this.tagName===tag?this:this.parentNode?.closest(tag)||null;}
   get classList(){return {contains:name=>this.className.split(' ').includes(name),toggle:(name,on)=>{const s=new Set(this.className.split(' ').filter(Boolean));if(on)s.add(name);else s.delete(name);this.className=[...s].join(' ');},add:name=>{this.className+=' '+name;}};}
 }
-const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','open-expected-rates','expected-actions','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale','hide-zero-hz'])ids['#'+id]=new Element('div');
+const ids={};for(const id of ['tree','host-count','all-hosts','open-topology','open-expected-rates','expected-actions','metrics','scope','scope-filters','map-domain','domain','search','notice','content','row-count','connection','export','reset','close-map','warning-threshold','error-threshold','issues-only','ignore-stale','hide-zero-hz','hide-empty-processes','running-only'])ids['#'+id]=new Element('div');
 ids['#ignore-stale'].checked=true;
 ids['#connection span:last-child']=new Element('span');
 const views=['processmap','containermap','hosts','pubs','subs','containers','processes','nodes','topics','endpoints','warnings','topology','graph','nodegraph'];
@@ -320,16 +320,15 @@ console.log('Language UI: process/node lists, tree refresh and graph colors pass
 const beforeProcessMetricRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context)));
 vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].language="python";state.hosts[0].snapshot.containers[0].processes[0].status="stale";state.hosts[0].snapshot.containers[0].processes[0].process_age_s=7980;state.hosts[0].snapshot.containers[0].processes[0].resources={cpu_percent:125.3,memory_bytes:134217728,threads:12,state:"S"};state.hosts[0].snapshot.containers[1].processes[0].resources={cpu_percent:32,memory_bytes:67108864,threads:4,state:"R"};document.querySelector("#domain").value="";navigate({view:"processes"})',context);
 let metricTable=ids['#content'].firstChild,metricHeaders=metricTable.children[0].firstChild.children.map(header=>header.textContent);
-assert.equal(metricHeaders.length,9,'the compact layout adds only one column while showing five process metrics');
-assert(!metricHeaders.includes('LANGUAGE')&&!metricHeaders.includes('HOST')&&!metricHeaders.includes('CONTAINER'));
+assert.equal(metricHeaders.length,9,'the compact layout adds only one column while showing process metrics');
+assert(!metricHeaders.includes('LANGUAGE')&&!metricHeaders.includes('HOST')&&!metricHeaders.includes('CONTAINER')&&!metricHeaders.includes('STATE'));
 let metricRow=find(metricTable,e=>e.className==='process-location'&&e.textContent.includes('pubs')).parentNode;
 assert(find(metricRow.children[0],e=>e.classList.contains('lang-python')),'language is next to the PID');
 assert(metricRow.children[0].textContent.includes('STALE'),'Pulse freshness stays visible beside the process identity');
 assert.equal(metricRow.children[metricHeaders.indexOf('CPU %')].textContent,'125.30');
 assert.equal(metricRow.children[metricHeaders.indexOf('RAM MiB')].textContent,'128.00');
 assert.equal(metricRow.children[metricHeaders.indexOf('THREADS')].textContent,'12');
-assert(metricRow.children[metricHeaders.indexOf('STATE')].textContent.includes('Sleeping'));
-assert(metricRow.children[metricHeaders.indexOf('STATE')].textContent.includes('2h 13m'),'OS state and uptime share one column');
+assert.equal(metricRow.children[metricHeaders.indexOf('UPTIME')].textContent,'2h 13m');
 assert.equal(vm.runInContext('formatUptime(90061)',context),'1d 1h');
 assert.equal(vm.runInContext('formatUptime(null)',context),'—');
 find(metricTable,e=>e.tagName==='th'&&e.textContent==='CPU %').listeners.click[0]();
@@ -343,12 +342,89 @@ assert.equal(metricRow.children[metricHeaders.indexOf('RAM MiB')].textContent,'1
 vm.runInContext('state.hosts[0].online=false;render()',context);
 metricRow=find(ids['#content'],e=>e.className==='process-location'&&e.textContent.includes('pubs')).parentNode;
 for(const name of ['CPU %','RAM MiB','THREADS'])assert.equal(metricRow.children[metricHeaders.indexOf(name)].textContent,'—','offline hosts do not advertise old metrics as live');
-assert.equal(find(metricRow,e=>e.className==='muted process-uptime').textContent,'—');
-vm.runInContext('state.hosts[0].online=true;state.hosts[0].snapshot.containers[0].processes[0].resources.state="Z";render()',context);
-assert(ids['#content'].textContent.includes('Zombie'),'zombie state is distinct from Pulse freshness');
+assert.equal(metricRow.children[metricHeaders.indexOf('UPTIME')].textContent,'—');
 context.beforeProcessMetricRegression=beforeProcessMetricRegression;
 vm.runInContext('state=beforeProcessMetricRegression;currentView="topics";render()',context);
 console.log('Process metrics UI: compact columns, CPU sorting, freshness, uptime and offline handling passed');
+
+const beforeEmptyProcessRegression=JSON.parse(JSON.stringify(vm.runInContext('state',context))),previousIgnoreStale=ids['#ignore-stale'].checked;
+context.beforeEmptyProcessGrouping=JSON.parse(JSON.stringify(vm.runInContext('mapGrouping',context)));
+const emptyProcesses=[
+  {pid:500,nodes:[],endpoints:[]},
+  {pid:501,nodes:['/idle_node'],endpoints:[]},
+  {pid:502,nodes:[],endpoints:[{node:'/active_node',topic:'/active',side:'pub',id:1,inter_hz:20,intra_hz:0}]},
+  {pid:503,nodes:[],endpoints:[{node:null,topic:'/anonymous',side:'pub',id:2,inter_hz:20,intra_hz:0}]}
+].map(p=>({pid:p.pid,source_id:'empty-host/empty-container/'+p.pid,status:'live',window:{domain_id:42,nodes:p.nodes,endpoints:p.endpoints}}));
+context.emptyProcessState={hosts:[{host_id:'empty-host',online:true,last_seen_s:0,snapshot:{containers:[{id:'empty-container',name:'empty-container',errors:[],processes:emptyProcesses}]}}],
+  endpoints:emptyProcesses.flatMap(p=>p.window.endpoints.map(e=>({...e,host:'empty-host',container:'empty-container',container_id:'empty-container',source_id:p.source_id,pid:p.pid,domain_id:42,status:'live'}))),
+  topics:[],warnings:[{key:'empty-stale',kind:'source_stale',host:'empty-host',container_id:'empty-container',source_id:emptyProcesses[0].source_id,severity:'warning',message:'Empty process stale'}]};
+vm.runInContext('state=emptyProcessState;Object.assign(mapGrouping,{host:true,container:true,process:true});document.querySelector("#ignore-stale").checked=false;document.querySelector("#domain").value="";document.querySelector("#search").value="";navigate({view:"processes"})',context);
+assert.equal(vm.runInContext('selectedProcesses().length',context),4,'processes without nodes remain visible by default');
+ids['#hide-empty-processes'].checked=true;ids['#hide-empty-processes'].listeners.change[0]();
+assert.equal(vm.runInContext('selectedProcesses().length',context),2);
+assert(!ids['#tree'].textContent.includes('PID 500')&&!ids['#tree'].textContent.includes('PID 503'));
+assert(ids['#tree'].textContent.includes('PID 501')&&ids['#tree'].textContent.includes('PID 502'),'both declared nodes and endpoint owners identify ROS processes');
+assert.equal(vm.runInContext('issueRows().length',context),0,'hidden processes do not leave stale warnings');
+assert.equal(vm.runInContext('shownEndpoints().length',context),1,'anonymous endpoints of hidden processes are omitted');
+ids['#hide-zero-hz'].checked=true;ids['#hide-zero-hz'].listeners.change[0]();
+assert.equal(vm.runInContext('selectedProcesses().length',context),2,'nodes with no endpoints stay visible when both toggles are enabled');
+ids['#hide-zero-hz'].checked=false;ids['#hide-zero-hz'].listeners.change[0]();
+vm.runInContext('navigate({view:"topology"})',context);
+const emptyProcessDot=vm.runInContext('vizCache.get("topology").packet.dot',context);
+assert(!emptyProcessDot.includes('PID 500')&&!emptyProcessDot.includes('PID 503'));
+assert(emptyProcessDot.includes('PID 501')&&emptyProcessDot.includes('PID 502'));
+history.back();assert(ids['#hide-empty-processes'].checked,'browser Back preserves the toggle');
+vm.runInContext('navigate({view:"containermap",host:"empty-host",container_id:"empty-container"})',context);
+assert(!vm.runInContext('vizCache.get("containermap").packet.dot',context).includes('PID 500'),'container maps omit hidden processes');
+vm.runInContext('navigate({view:"processmap",host:"empty-host",source_id:"empty-host/empty-container/500"})',context);
+assert.equal(ids['#content'].firstChild.className,'empty','an already selected empty process is hidden from its map');
+vm.runInContext('state.hosts[0].snapshot.containers[0].processes[0].window.nodes.push("/new_node");navigate({view:"processes"})',context);
+assert.equal(vm.runInContext('selectedProcesses().length',context),3,'a process appears as soon as its first node is reported');
+ids['#hide-empty-processes'].checked=false;ids['#hide-empty-processes'].listeners.change[0]();
+assert.equal(vm.runInContext('selectedProcesses().length',context),4,'turning the toggle off restores processes without deleting data');
+context.beforeEmptyProcessRegression=beforeEmptyProcessRegression;ids['#ignore-stale'].checked=previousIgnoreStale;
+vm.runInContext('state=beforeEmptyProcessRegression;Object.assign(mapGrouping,beforeEmptyProcessGrouping);currentView="topics";render()',context);
+console.log('Empty-process toggle: list/tree/maps, endpoint ownership, idle nodes, warnings, refresh and browser Back passed');
+
+context.runningState=JSON.parse(JSON.stringify(context.emptyProcessState));
+const runningHost=context.runningState.hosts[0],runningContainer=runningHost.snapshot.containers[0];
+runningContainer.state='running';runningContainer.processes[0].running=false;runningContainer.processes[0].status='exited';
+runningContainer.processes[1].running=true;runningContainer.processes[1].status='stale';
+const stoppedContainer={...JSON.parse(JSON.stringify(runningContainer)),id:'stopped-container',name:'stopped-container',state:'exited',errors:[{error:'Stopped'}]};
+for(const p of stoppedContainer.processes)p.source_id='empty-host/stopped-container/'+p.pid;
+runningHost.snapshot.containers.push(stoppedContainer);
+const offlineHost=JSON.parse(JSON.stringify(runningHost));offlineHost.host_id='offline-host';offlineHost.online=false;offlineHost.snapshot.containers=[offlineHost.snapshot.containers[0]];
+for(const p of offlineHost.snapshot.containers[0].processes)p.source_id='offline-host/empty-container/'+p.pid;
+context.runningState.hosts.push(offlineHost);
+context.runningState.endpoints=context.runningState.hosts.flatMap(h=>h.snapshot.containers.flatMap(c=>c.processes.flatMap(p=>p.window.endpoints.map(e=>({...e,host:h.host_id,container:c.name,container_id:c.id,source_id:p.source_id,pid:p.pid,domain_id:42,status:p.status})))));
+context.runningState.warnings.push(
+  {key:'offline',kind:'host_offline',host:'offline-host',severity:'warning',message:'Host offline'},
+  {key:'stopped',kind:'container_read',host:'empty-host',container_id:'stopped-container',severity:'warning',message:'Container stopped'},
+  {key:'alive-stale',kind:'source_stale',host:'empty-host',container_id:'empty-container',source_id:runningContainer.processes[1].source_id,severity:'warning',message:'Alive process stale'},
+  {key:'aggregate',kind:'expected_topic_rate',topic:'/active',domain_id:42,severity:'error',message:'Topic rate low',affected:runningContainer.processes.slice(0,2).map(p=>({host:'empty-host',container_id:'empty-container',source_id:p.source_id}))});
+vm.runInContext('state=runningState;document.querySelector("#ignore-stale").checked=false;navigate({view:"processes"})',context);
+ids['#running-only'].checked=true;ids['#running-only'].listeners.change[0]();
+assert.equal(vm.runInContext('hostItems().length',context),1,'offline hosts are hidden');
+assert.equal(vm.runInContext('containerItems().length',context),1,'stopped containers are hidden');
+assert.equal(vm.runInContext('selectedProcesses().length',context),3,'exited processes are hidden');
+assert(vm.runInContext('selectedProcesses().some(({process:p})=>p.status==="stale")',context),'stale Pulse data does not hide a running process');
+assert(!ids['#tree'].textContent.includes('offline-host')&&!ids['#tree'].textContent.includes('stopped-container')&&!ids['#tree'].textContent.includes('PID 500'));
+assert.equal(ids['#notice'].textContent,'','hidden sources do not leave offline or read-error banners');
+assert(vm.runInContext('shownEndpoints().every(row=>row.host==="empty-host"&&row.container_id==="empty-container")',context));
+assert.equal(vm.runInContext('issueRows().length',context),2,'warnings on running sources remain visible');
+assert.equal(vm.runInContext('issueRows().find(issue=>issue.key==="aggregate").affected.length',context),1,'aggregate warnings omit hidden members');
+vm.runInContext('navigate({view:"nodegraph",source_id:"offline-host/empty-container/502",node:"/active_node"})',context);
+assert.equal(ids['#content'].firstChild.className,'empty','node maps respect running-only visibility');
+vm.runInContext('navigate({view:"processes"})',context);history.back();
+assert(ids['#running-only'].checked,'browser Back preserves running-only visibility');
+ids['#hide-empty-processes'].checked=true;ids['#hide-empty-processes'].listeners.change[0]();
+assert.equal(vm.runInContext('selectedProcesses().length',context),2,'visibility toggles combine');
+ids['#hide-empty-processes'].checked=false;ids['#hide-empty-processes'].listeners.change[0]();
+ids['#running-only'].checked=false;ids['#running-only'].listeners.change[0]();
+assert.equal(vm.runInContext('selectedProcesses().length',context),12,'turning the toggle off restores hidden sources');
+ids['#ignore-stale'].checked=previousIgnoreStale;
+vm.runInContext('state=beforeEmptyProcessRegression;currentView="topics";render()',context);
+console.log('Running-only toggle: offline hosts, stopped containers, exited processes, stale running sources, warnings and maps passed');
 
 (async()=>{
   context.expectedConfig={version:1,revision:'initial',topics:{'/scan':{expected_rate:'20',pub:{'/talker':'20'},sub:{'/listener':'20','/absent':'10'}}}};

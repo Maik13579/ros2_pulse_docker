@@ -17,10 +17,20 @@ const endpointKey=row=>JSON.stringify([row.source_id,row.side,row.id]);
 const issuesOnly=()=>$("#issues-only").checked;
 const ignoreStale=()=>$("#ignore-stale").checked;
 const hideZeroHz=()=>$("#hide-zero-hz").checked;
-let activeTopicKeys=new Set();
+const hideEmptyProcesses=()=>$("#hide-empty-processes").checked;
+const runningOnly=()=>$("#running-only").checked;
+let activeTopicKeys=new Set(),hiddenProcessIds=new Set(),hiddenHostIds=new Set(),hiddenContainerKeys=new Set();
+const sourceVisible=source=>!hiddenHostIds.has(source.host)&&!hiddenContainerKeys.has(containerKey(source.host,source.container_id))&&!hiddenProcessIds.has(source.source_id);
 const endpointTopicKey=row=>topicKey({...row,scope:row.domain_id===null?row.source_id:null});
 const topicVisible=row=>!hideZeroHz()||activeTopicKeys.has(endpointTopicKey(row));
-const shownEndpoints=()=>hideZeroHz()?state.endpoints.filter(topicVisible):state.endpoints;
+const shownEndpoints=()=>hideZeroHz()||hideEmptyProcesses()||runningOnly()?state.endpoints.filter(row=>sourceVisible(row)&&topicVisible(row)):state.endpoints;
+function shownIssues(){
+  return (state.warnings||[]).flatMap(issue=>{
+    if(!sourceVisible(issue))return [];
+    if(!issue.affected?.length)return [issue];
+    const affected=issue.affected.filter(sourceVisible);return affected.length?[{...issue,affected}]:[];
+  });
+}
 const worst=(...levels)=>levels.filter(Boolean).sort((a,b)=>severityRank[b]-severityRank[a])[0];
 function matchesIssueScope(issue,scope){
   if(scope.topic&&issue.topic!==scope.topic)return false;
@@ -35,7 +45,7 @@ function updateIssueIndex(){
   const fresh=()=>Object.fromEntries(['hosts','containers','processes','nodes','topics','endpoints'].map(key=>[key,new Map()])),direct=fresh();issueIndex=fresh();
   const mark=(map,key,level)=>{if(level)map.set(key,worst(map.get(key),level));};
   const domain=$("#domain").value;
-  for(const issue of (state.warnings||[]).flatMap(issue=>issue.affected?.length?issue.affected.map(member=>({...issue,...member,affected:undefined})):issue)){
+  for(const issue of shownIssues().flatMap(issue=>issue.affected?.length?issue.affected.map(member=>({...issue,...member,affected:undefined})):issue)){
     if(issue.ignored||(ignoreStale()&&issue.kind==='source_stale')||(issue.topic&&!topicVisible(issue)))continue;
     if(!matchesIssueScope(issue,listScope()))continue;
     if(domain&&Object.hasOwn(issue,'domain_id')&&domainLabel(issue.domain_id)!==domain)continue;
@@ -63,7 +73,7 @@ function updateIssueIndex(){
     mark(issueIndex.topics,topicKey({...row,scope:row.domain_id===null?row.source_id:null}),level);
   }
 }
-function issueRows(includeIgnored=false){const domain=$("#domain").value,query=$("#search").value.toLowerCase();return (state.warnings||[]).filter(issue=>(includeIgnored||!issue.ignored)&&(!ignoreStale()||issue.kind!=='source_stale')&&(!issue.topic||topicVisible(issue))&&matchesIssueScope(issue,listScope())&&matchesIssueScope(issue,warningScope)&&(!domain||!Object.hasOwn(issue,'domain_id')||domainLabel(issue.domain_id)===domain)&&(!query||[issue.host,issue.container,issue.node,issue.nodes?.join(' '),issue.topic,issue.message].some(value=>(value||'').toLowerCase().includes(query)))).sort((a,b)=>severityRank[b.severity]-severityRank[a.severity]);}
+function issueRows(includeIgnored=false){const domain=$("#domain").value,query=$("#search").value.toLowerCase();return shownIssues().filter(issue=>(includeIgnored||!issue.ignored)&&(!ignoreStale()||issue.kind!=='source_stale')&&(!issue.topic||topicVisible(issue))&&matchesIssueScope(issue,listScope())&&matchesIssueScope(issue,warningScope)&&(!domain||!Object.hasOwn(issue,'domain_id')||domainLabel(issue.domain_id)===domain)&&(!query||[issue.host,issue.container,issue.node,issue.nodes?.join(' '),issue.topic,issue.message].some(value=>(value||'').toLowerCase().includes(query)))).sort((a,b)=>severityRank[b.severity]-severityRank[a.severity]);}
 function issuePill(level){return pill(level==='error'?'ERROR':'WARNING',level);}
 const element = (tag, text, cls) => {const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e;};
 const hz = value => value === null || value === undefined ? "—" : Number(value).toFixed(2);
@@ -91,9 +101,11 @@ function summarize(rows) {
   }
   return [...groups.values()].sort((a,b) => domainLabel(a.domain_id).localeCompare(domainLabel(b.domain_id)) || a.topic.localeCompare(b.topic));
 }
+function shownHosts(){
+  return hideZeroHz()||hideEmptyProcesses()||runningOnly()?state.hosts.filter(h=>!hiddenHostIds.has(h.host_id)).map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.filter(c=>!hiddenContainerKeys.has(containerKey(h.host_id,c.id))).map(c=>({...c,processes:c.processes.filter(p=>!hiddenProcessIds.has(p.source_id)).map(p=>({...p,window:{...p.window,endpoints:p.window.endpoints.filter(row=>topicVisible({...row,domain_id:p.window.domain_id??null,source_id:p.source_id}))}}))}))}})):state.hosts;
+}
 function domainHosts(){
-  const domain=$("#domain").value;
-  const hosts=hideZeroHz()?state.hosts.map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.map(c=>({...c,processes:c.processes.map(p=>({...p,window:{...p.window,endpoints:p.window.endpoints.filter(row=>topicVisible({...row,domain_id:p.window.domain_id??null,source_id:p.source_id}))}}))}))}})):state.hosts;
+  const domain=$("#domain").value,hosts=shownHosts();
   if(!domain)return hosts;
   return hosts.map(h=>({...h,snapshot:{...h.snapshot,containers:h.snapshot.containers.map(c=>({...c,processes:c.processes.filter(p=>domainLabel(p.window.domain_id)===domain)})).filter(c=>c.processes.length)}})).filter(h=>h.snapshot.containers.length);
 }
@@ -274,9 +286,8 @@ function formatUptime(seconds){
   const value=Math.floor(seconds),days=Math.floor(value/86400),hours=Math.floor(value/3600)%24,minutes=Math.floor(value/60)%60;
   return days?`${days}d ${hours}h`:hours?`${hours}h ${minutes}m`:minutes?`${minutes}m ${value%60}s`:`${value}s`;
 }
-const processStates={R:'Running',S:'Sleeping',D:'I/O wait',T:'Stopped',t:'Tracing',Z:'Zombie',X:'Dead',x:'Dead',K:'Wakekill',W:'Paging',P:'Parked',I:'Idle'};
 function renderProcesses(){
-  const table=makeTable(["PID","LOCATION","DOMAIN","CPU %","RAM MiB","THREADS","STATE","NODES","ENDPOINTS"],selectedProcesses(),({host,container,process:p,names})=>{
+  const table=makeTable(["PID","LOCATION","DOMAIN","CPU %","RAM MiB","THREADS","UPTIME","NODES","ENDPOINTS"],selectedProcesses(),({host,container,process:p,names})=>{
     const row=element('tr',undefined,'topic-row'),pid=cell(undefined,'numeric process-identity'),identity=element('div',undefined,'process-pid'),freshness=element('div',undefined,'process-freshness');
     const resources=host.online?p.resources:null,level=issueIndex.processes.get(p.source_id);
     identity.append(element('strong',String(p.pid)),languageBadge(p.language));
@@ -285,11 +296,11 @@ function renderProcesses(){
     const location=cell(undefined,'process-location');location.append(element('div',host.host_id),element('div',container.name,'muted'));location.dataset.sortValue=host.host_id+'/'+container.name;
     const cpu=cell(hz(resources?.cpu_percent),'numeric'),memory=cell(hz(Number.isFinite(resources?.memory_bytes)?resources.memory_bytes/1048576:null),'numeric'),threads=cell(Number.isInteger(resources?.threads)?String(resources.threads):'—','numeric');
     cpu.title='Process CPU usage; 100% equals one CPU core';memory.title='Resident memory (RSS), including shared pages';
-    const os=resources?.state,state=cell(undefined,'process-state'),uptime=element('div',formatUptime(host.online?p.process_age_s:null),'muted process-uptime');
-    state.append(pill(os?(processStates[os]||os):p.status==='exited'?'Exited':'—','os-state'),uptime);state.title=os?'Main thread state: '+os+'; worker threads may still be running':'OS state unavailable';uptime.title='Process uptime';
+    const age=host.online?p.process_age_s:null,uptime=cell(formatUptime(age),'numeric process-uptime');
+    uptime.dataset.sortValue=Number.isFinite(age)?String(age):'';uptime.title='Process uptime';
     const endpoints=listCell(p.window.endpoints.map(endpoint=>`${endpoint.side==='recv'?'Sub':'Pub'} #${endpoint.id} · ${endpoint.node||'Unknown owner'} · ${endpoint.topic}`),`process/${p.source_id}/endpoints`,'endpoints',true);endpoints.classList.add('numeric');endpoints.dataset.sortValue=String(p.window.endpoints.length);
     row.addEventListener('click',()=>navigate({view:'nodes',filters:{host:host.host_id,container_id:container.id,source_id:p.source_id}}));
-    row.append(pid,location,cell(domainLabel(p.window.domain_id),'numeric'),cpu,memory,threads,state,listCell(names,`process/${p.source_id}/nodes`),endpoints);return row;
+    row.append(pid,location,cell(domainLabel(p.window.domain_id),'numeric'),cpu,memory,threads,uptime,listCell(names,`process/${p.source_id}/nodes`),endpoints);return row;
   });
   table.className='processes-table';return table;
 }
@@ -326,8 +337,8 @@ function renderWarnings(){
 }
 async function setIgnored(key,ignored){try{const response=await fetch(ignored?"/api/v1/warnings/ignore":`/api/v1/warnings/ignored/${key}`,ignored?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})}:{method:"DELETE"});if(!response.ok)throw Error((await response.json()).error);await loadState();}catch(error){$("#notice").textContent=error.message;}}
 let nodeChoice="";
-function routeState(){return {view:currentView,node:nodeChoice,topic:topicChoice,host:hostFilter,container:containerFilter,process:processFilter,warningScope,domain:$("#domain").value,search:$("#search").value,entity:entityChoice,issuesOnly:issuesOnly(),ignoreStale:ignoreStale(),hideZeroHz:hideZeroHz()};}
-function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";const filters=mapViews.includes(currentView)||currentView==='expected-rates'?{}:selected;hostFilter=filters.host||"";containerFilter=filters.container||"";processFilter=filters.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;$("#hide-zero-hz").checked=Boolean(selected.hideZeroHz);render();}
+function routeState(){return {view:currentView,node:nodeChoice,topic:topicChoice,host:hostFilter,container:containerFilter,process:processFilter,warningScope,domain:$("#domain").value,search:$("#search").value,entity:entityChoice,issuesOnly:issuesOnly(),ignoreStale:ignoreStale(),hideZeroHz:hideZeroHz(),hideEmptyProcesses:hideEmptyProcesses(),runningOnly:runningOnly()};}
+function restoreRoute(selected){currentView=selected.view||"topics";nodeChoice=selected.node||"";topicChoice=selected.topic||"";const filters=mapViews.includes(currentView)||currentView==='expected-rates'?{}:selected;hostFilter=filters.host||"";containerFilter=filters.container||"";processFilter=filters.process||"";warningScope=selected.warningScope||{};entityChoice=selected.entity||{};$("#domain").value=selected.domain||"";$("#search").value=selected.search||"";$("#issues-only").checked=Boolean(selected.issuesOnly);$("#ignore-stale").checked=selected.ignoreStale!==false;$("#hide-zero-hz").checked=Boolean(selected.hideZeroHz);$("#hide-empty-processes").checked=Boolean(selected.hideEmptyProcesses);$("#running-only").checked=Boolean(selected.runningOnly);render();}
 function navigate(action){
   if(action.expand){mapExpansion.set(action.expand,action.open);viewBoxes.delete("topology");render();return;}
   const previous=routeState();history.replaceState({...history.state,...previous},"","#"+currentView);
@@ -352,7 +363,7 @@ function renderGraph(rows) {
 function renderNodeGraph(rows){
   rows=shownEndpoints();
   const choices=new Map();
-  for(const host of state.hosts)for(const container of host.snapshot.containers)for(const p of container.processes){
+  for(const host of shownHosts())for(const container of host.snapshot.containers)for(const p of container.processes){
     const names=new Set([...(p.window.nodes||[]),...p.window.endpoints.map(row=>row.node).filter(Boolean)]);
     for(const node of names){const identity={host:host.host_id,container:container.name,container_id:container.id,pid:p.pid,node,source_id:p.source_id,domain_id:p.window.domain_id,language:p.language};choices.set(JSON.stringify([p.source_id,node]),identity);}
   }
@@ -364,14 +375,14 @@ function renderNodeGraph(rows){
 }
 function renderEntityMap(rows){
   let chosen=null;
-  for(const host of state.hosts)for(const container of host.snapshot.containers){
+  for(const host of shownHosts())for(const container of host.snapshot.containers){
     if(entityChoice.host&&host.host_id!==entityChoice.host)continue;
     if(currentView==="containermap"&&container.id===entityChoice.container_id)chosen={host,container,processes:container.processes};
     if(currentView==="processmap"){const process=container.processes.find(p=>p.source_id===entityChoice.source_id);if(process)chosen={host,container,processes:[process]};}
   }
   if(!chosen)return empty("Source unavailable","");
-  const {host,container}=chosen,processes=chosen.processes.filter(p=>!$("#domain").value||domainLabel(p.window.domain_id)===$("#domain").value);
-  if(!processes.length)return empty("No processes in this domain","");
+  const {host,container}=chosen,processes=chosen.processes.filter(p=>!hiddenProcessIds.has(p.source_id)&&(!$("#domain").value||domainLabel(p.window.domain_id)===$("#domain").value));
+  if(!processes.length)return empty("No matching processes","");
   const processIds=new Set(processes.map(p=>p.source_id));
   const selected=rows.filter(r=>r.host===host.host_id&&r.container_id===container.id&&processIds.has(r.source_id));
   $("#scope").textContent=currentView==="containermap"?container.name:"PID "+processes[0].pid;
@@ -443,7 +454,19 @@ function renderTopology(rows){
   return renderViz(model,"topology",controls);
 }
 function render() {
-  activeTopicKeys=hideZeroHz()?new Set(state.endpoints.filter(row=>row.status==='live'&&endpointHz(row)>0).map(endpointTopicKey)):new Set();
+  hiddenProcessIds=new Set();hiddenHostIds=new Set();hiddenContainerKeys=new Set();
+  const onlyRunning=runningOnly(),hideEmpty=hideEmptyProcesses();
+  if(onlyRunning||hideEmpty)for(const host of state.hosts){
+    if(onlyRunning&&!host.online)hiddenHostIds.add(host.host_id);
+    for(const container of host.snapshot.containers){
+      const hideContainer=hiddenHostIds.has(host.host_id)||(onlyRunning&&container.state&&container.state!=='running');
+      if(hideContainer)hiddenContainerKeys.add(containerKey(host.host_id,container.id));
+      for(const process of container.processes){
+        if(hideContainer||(onlyRunning&&(process.running===false||process.status==='exited'))||(hideEmpty&&!(process.window.nodes||[]).some(Boolean)&&!process.window.endpoints.some(endpoint=>endpoint.node)))hiddenProcessIds.add(process.source_id);
+      }
+    }
+  }
+  activeTopicKeys=hideZeroHz()?new Set(state.endpoints.filter(row=>sourceVisible(row)&&row.status==='live'&&endpointHz(row)>0).map(endpointTopicKey)):new Set();
   $("#map-domain").style.display="none";
   document.body.classList.toggle("map-view",mapViews.includes(currentView));
   document.body.classList.toggle("expected-view",currentView==='expected-rates');
@@ -457,8 +480,8 @@ function render() {
   renderScopeFilters();
   document.querySelectorAll("[data-view]").forEach(e=>e.classList.toggle("active",e.dataset.view===currentView));
   $("#row-count").textContent=`${summarize(rows).length} topic groups · ${rows.length} endpoints`;
-  const errors=state.hosts.flatMap(h=>h.snapshot.containers.flatMap(c=>c.errors.map(e=>`${h.host_id} / ${c.name}: ${e.error}`)));
-  const offline=state.hosts.filter(h=>!h.online).length;
+  const hosts=shownHosts(),errors=hosts.flatMap(h=>h.snapshot.containers.flatMap(c=>c.errors.map(e=>`${h.host_id} / ${c.name}: ${e.error}`)));
+  const offline=hosts.filter(h=>!h.online).length;
   $("#notice").textContent=errors.length?`${errors.length} read error(s). ${errors[0]}`:offline?`${offline} host(s) offline. Last measurements are shown as stale.`:"";
   ExpectedRates.actions();
   const content=currentView==='expected-rates'?ExpectedRates.render():!state.hosts.length?empty("No hosts","",true):
@@ -483,6 +506,8 @@ $("#search").addEventListener("input",render);$("#domain").addEventListener("cha
 $("#issues-only").addEventListener("change",()=>{viewBoxes.clear();render();});
 $("#ignore-stale").addEventListener("change",()=>{viewBoxes.clear();render();});
 $("#hide-zero-hz").addEventListener("change",()=>{viewBoxes.clear();render();});
+$("#hide-empty-processes").addEventListener("change",()=>{viewBoxes.clear();render();});
+$("#running-only").addEventListener("change",()=>{viewBoxes.clear();render();});
 function changeThresholds(){warningPercent=Math.max(0,Math.min(99,Number($("#warning-threshold").value)||0));errorPercent=Math.max(warningPercent+1,Math.min(100,Number($("#error-threshold").value)||30));$("#warning-threshold").value=String(warningPercent);$("#error-threshold").value=String(errorPercent);loadState();}
 $("#warning-threshold").addEventListener("change",changeThresholds);$("#error-threshold").addEventListener("change",changeThresholds);
 $("#all-hosts").addEventListener("click",()=>navigate({view:"hosts",host:""}));

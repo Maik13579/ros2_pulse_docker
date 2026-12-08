@@ -22,6 +22,8 @@
     <label class="issues-toggle"><input id="issues-only" type="checkbox">Issues only</label>
     <label class="issues-toggle" title="Ignore stale and exited process-data warnings"><input id="ignore-stale" type="checkbox" checked>Ignore stale</label>
     <label class="issues-toggle" title="Hide topics with no fresh publisher or subscriber rate above 0 Hz"><input id="hide-zero-hz" type="checkbox">Hide 0 Hz</label>
+    <label class="issues-toggle" title="Hide processes that have no ROS nodes"><input id="hide-empty-processes" type="checkbox">Hide processes without nodes</label>
+    <label class="issues-toggle" title="Hide offline hosts, stopped containers and exited processes"><input id="running-only" type="checkbox">Running only</label>
     <button id="reset" class="subtle">Reset data</button>
     <button id="export" class="subtle">Export JSON</button>
   </header>

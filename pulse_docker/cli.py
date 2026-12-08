@@ -143,7 +143,7 @@ COLUMNS = {
                    ("processes", "PROCS"), ("cpu_percent", "CPU %"), ("memory_mib", "MEM MiB"), ("errors", "ERRORS")],
     "processes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
                   ("cpu_percent", "CPU %"), ("memory_mib", "RAM MiB"), ("threads", "THREADS"),
-                  ("process_state", "STATE"), ("uptime_s", "UPTIME(s)"),
+                  ("uptime_s", "UPTIME(s)"),
                   ("status", "STATUS"), ("age_s", "AGE(s)"), ("nodes", "NODES"),
                   ("endpoints", "ENDPOINTS")],
     "nodes": [("container", "CONTAINER"), ("pid", "PID"), ("language", "LANGUAGE"), ("domain_id", "DOMAIN"),
