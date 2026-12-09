@@ -199,6 +199,8 @@ class SnapshotStore:
             for container in snapshot["containers"]:
                 for process in container["processes"]:
                     process["age_s"] += elapsed
+                    if process.get("running") is False:
+                        process["status"] = "exited"
                     if online and process.get("running", process["status"] != "exited") and process.get("process_age_s") is not None:
                         process["process_age_s"] += elapsed
                     if process["status"] == "live" and (
@@ -208,6 +210,13 @@ class SnapshotStore:
                           "last_seen_s": round(elapsed, 2), "snapshot": snapshot})
         retire_old_nodes(hosts, self.retired_nodes)
         for host in hosts:
+            for container in host["snapshot"]["containers"]:
+                for process in container["processes"]:
+                    if process["status"] == "exited":
+                        # Keep final names available for replacement retirement above, then
+                        # discard their historical entities, including from older agents.
+                        process["window"]["nodes"] = []
+                        process["window"]["endpoints"] = []
             rows.extend(endpoints(host["snapshot"]))
         return {"hosts": hosts, "endpoints": rows, "topics": topic_summary(rows)}
 

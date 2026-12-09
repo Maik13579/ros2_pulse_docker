@@ -134,6 +134,9 @@ def read_directory(directory, limit=1024 * 1024, max_files=512, cache=None):
             else:
                 status = "live"
             language, metadata = language_metadata(pid, info, window, status, (cache or {}).get(str(pid)))
+            if status == "exited":
+                # The last log window is history, not the current ROS entities of a dead PID.
+                window = dict(window, nodes=[], endpoints=[])
             if status == "starting":
                 info.pop("resources", None)  # The log belongs to an older PID owner.
             if metadata is not None:

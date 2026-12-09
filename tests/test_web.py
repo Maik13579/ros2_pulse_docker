@@ -128,9 +128,12 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([row["pid"] for row in state["endpoints"]], [34])
         self.assertEqual(state["warnings"], [])
 
-    def test_latest_finished_instance_replaces_older_finished_instance(self):
+    def test_finished_instances_do_not_keep_their_nodes_or_endpoints(self):
         self.store.put(self.replacement(new_status="exited"))
-        self.assertEqual([row["pid"] for row in self.store.state()["endpoints"]], [34])
+        state = self.store.state()
+        self.assertEqual(state["endpoints"], [])
+        self.assertTrue(all(not process["window"]["nodes"]
+                            for process in state["hosts"][0]["snapshot"]["containers"][0]["processes"]))
 
     def test_replacing_one_node_preserves_other_nodes_in_old_shared_process(self):
         data = self.replacement(old_status="stale")
@@ -165,7 +168,7 @@ class StoreTests(unittest.TestCase):
     def test_same_name_in_other_or_unknown_domain_is_preserved(self):
         for domain in (43, None):
             self.store.reset()
-            data = self.replacement(new_domain=domain)
+            data = self.replacement(old_status="stale", new_domain=domain)
             if domain is None:
                 data["containers"][0]["processes"][0]["window"]["domain_id"] = None
             self.store.put(data)

@@ -46,9 +46,12 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(len(read_directory(self.root, 512)["errors"]), 1)
 
     def test_live_process_identity_comes_from_proc(self):
+        # Use the PID visible through this proc mount, including nested test namespaces.
+        pid = int(Path("/proc/self/stat").read_text().partition(" ")[0])
+        self.path = self.root / f"topic_freq.{pid}.log"
         self.write((json.dumps(window()) + "\n").encode())
         process = read_directory(self.root)["processes"][0]
-        self.assertEqual(process["pid"], os.getpid())
+        self.assertEqual(process["pid"], pid)
         self.assertGreater(process["start_ticks"], 0)
         self.assertEqual(process["status"], "live")
 

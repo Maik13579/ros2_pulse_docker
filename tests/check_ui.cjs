@@ -495,4 +495,20 @@ console.log('Running-only toggle: offline hosts, stopped containers, exited proc
   vm.runInContext('state.hosts=[];state.endpoints=[];render()',context);
   assert(ids['#content'].textContent.includes('/new_topic'),'configuration remains available without agents');
   console.log('Expected Rates UI: editing, per-endpoint display, missing nodes, persistence requests and concurrent edits passed');
+
+  context.lifecycle=JSON.parse(JSON.stringify(context.sample));
+  vm.runInContext('state=lifecycle;state.warnings=[];hostFilter="";containerFilter="";processFilter="";document.querySelector("#domain").value="";document.querySelector("#search").value="";document.querySelector("#issues-only").checked=false;document.querySelector("#running-only").checked=false;document.querySelector("#hide-empty-processes").checked=false;document.querySelector("#hide-zero-hz").checked=false;currentView="nodes";render()',context);
+  const removedNode=vm.runInContext('state.endpoints[0].node',context);
+  const retainedSource=vm.runInContext('state.endpoints[0].source_id',context);
+  assert(ids['#content'].textContent.includes(removedNode),'the node must be visible before removal');
+  context.removedNode=removedNode;context.retainedSource=retainedSource;
+  vm.runInContext('state.endpoints=state.endpoints.filter(row=>row.source_id!==retainedSource);for(const host of state.hosts)for(const container of host.snapshot.containers)for(const process of container.processes)if(process.source_id===retainedSource){process.running=true;process.status="live";process.window.nodes=[];process.window.endpoints=[];}render()',context);
+  for(const view of ['nodes','pubs','subs']){
+    vm.runInContext(`currentView=${JSON.stringify(view)};render()`,context);
+    assert(!ids['#content'].textContent.includes(removedNode),'removed entities must disappear from '+view);
+  }
+  vm.runInContext('currentView="processes";render()',context);
+  assert(ids['#content'].textContent.includes('15'),'an empty component process can remain running');
+  assert(!ids['#tree'].textContent.includes(removedNode),'removed nodes must leave the sidebar too');
+  console.log('Lifecycle UI: removed entities leave lists/sidebar while their process remains running');
 })().catch(error=>{console.error(error);process.exitCode=1;});
