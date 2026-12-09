@@ -75,11 +75,3 @@ Sourcing `setup.bash` also enables Bash completion.
 The server stores current observations in memory; agents repopulate them after
 restart. Collection uses bounded log tails and one Docker exec per container.
 The dashboard uses private-network HTTP without sign-in.
-
-## Tests
-
-```bash
-python3 -m unittest discover -s tests
-node tests/check_ui.cjs
-node tests/check_graphs.cjs
-```
